@@ -8,6 +8,7 @@ import { renderStem, renderOpt, hasOptFigs, generateNonVerbal, NV_KINDS, NV_ALL 
 import { EXPL_TYPES, explRule, explPer, VERBAL_TYPES, RESPONSE_MODES, LENGTHS } from './ai-modes.js';
 import { initAssist, openAssist, answerPrompt, SYSTEM_PROMPT, recentFor, clearLog, showAnswer } from './ai-assist.js';
 window.__qxGT = (q, sl, tl) => gtRaw(q, sl, tl); // used by the TXT/PDF translator tool (iframe)
+import { initCaAuto } from './ca-auto.js';
 import { STUDIO_NAV, STUDIO_TABS, STUDIO_LABELS } from './studio/lite.js';
 import { UPSC_NAV, UPSC_TABS, UPSC_LABELS, mergeUpsc, upscHomeHtml } from './upsc/lite.js';
 const iconUrl = './quizinox-icon.png';
@@ -42,7 +43,7 @@ function explanationLines(value) {
 }
 const L = i => String.fromCharCode(65 + i);
 const STORE = 'quizinox_local_v1', PLAY_STORE = 'quizinox_play_v1';
-const APP_VERSION = '3.2.0';
+const APP_VERSION = '3.3.0';
 const defaultState = () => ({ quizzes: [], attempts: [], notebook: { items: {} }, notebookSeeded: false, achSeen: [], analyser: [], shuffleHistory: {}, bookmarks: {}, revision: {}, revStats: { mastered: 0 }, aiAnalysis: null, aiLog: {}, settings: { name: 'Learner', geminiKey: '', aiKeys: [], aiModel: AI.FALLBACK_CHAIN[0], aiModels: {}, aiPrimary: 'gemini', aiMode: 'auto', aiOrder: AI.DEFAULT_ORDER.slice(), aiDisabled: {}, aiCross: true, aiGuard: true, puterLinked: false, puterModel: '', customBaseUrl: '', aiModelLists: {}, aiAutoFallback: true, analystDaily: 5, tutorLang: 'English', langMode: 'single', langs: ['original'], aiSource: 'default', aiLogin: { enabled: {}, models: {}, order: [], modelList: [] }, aiWeb: { site: 'chatgpt', customUrl: '' } }, activeTab: 'home' });
 let db = load();
 let currentQuiz = null, play = null, toastTimer = null, lastResult = null;
@@ -126,6 +127,7 @@ document.querySelector('#app').innerHTML = `
       <button class="navitem" data-tab="predictor"><span>🎯</span> Quizinox Predictor</button>
       <button class="navitem" data-tab="ai"><span>✦</span> AI Studio</button>
       <button class="navitem" data-tab="tools"><span>⌘</span> File Studio</button>
+      <button class="navitem" data-tab="currentaffairs"><span>📰</span> Current Affairs <i class="nav-badge" id="caBadge" hidden></i></button>
       <div class="nav-group">UPSC PREPARATION CENTRE</div>
       ${UPSC_NAV.map(([k, i, l]) => `<button class="navitem u-nav" data-tab="${k}"><span>${i}</span> ${l}</button>`).join('')}
       <div class="nav-group">STUDY SUITE</div>
@@ -149,8 +151,8 @@ document.querySelector('#app').innerHTML = `
 
 const view = $('#view');
 const labels = { home: 'Your learning space', quizzes: 'Your quiz library', create: 'Quiz studio', revision: 'Automatic revision', search: 'Question bank search', reports: 'Performance analytics', ai: 'AI study studio', tools: 'File studio', settings: 'Preferences', mocks: 'Mock tests & section tests', notebook: 'Personal mistake notebook', achievements: 'Your achievements', analyser: 'Quizinox Analyser', predictor: 'Quizinox Predictor' };
-Object.assign(labels, UPSC_LABELS, STUDIO_LABELS);
-const MORE_TABS = [...UPSC_TABS, ...STUDIO_TABS, 'create', 'ai', 'tools', 'settings', 'mocks', 'notebook', 'achievements', 'analyser', 'predictor'];
+Object.assign(labels, UPSC_LABELS, STUDIO_LABELS, { currentaffairs: 'Current Affairs — PIB daily' });
+const MORE_TABS = ['currentaffairs', ...UPSC_TABS, ...STUDIO_TABS, 'create', 'ai', 'tools', 'settings', 'mocks', 'notebook', 'achievements', 'analyser', 'predictor'];
 function markNav(tab) { $$('.navitem,.mobile-nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab || (b.hasAttribute('data-more') && MORE_TABS.includes(tab)))); }
 function scrollTop() { window.scrollTo(0, 0); $('.main')?.scrollTo?.(0, 0); }
 const navStack = []; let navBusy = false;
@@ -181,6 +183,7 @@ $('[data-more]').addEventListener('click', () => { if (play) return toast('Finis
   { icon: '🏆', label: 'Achievements', hint: 'XP · streaks · badges · personal bests', run: () => setTab('achievements') },
   { icon: '🧠', label: 'Quizinox Analyser', hint: 'AI teacher that knows your history', cls: 'practice-icon', run: () => setTab('analyser') },
   { icon: '🎯', label: 'Quizinox Predictor', hint: 'Exam readiness score & range', run: () => setTab('predictor') },
+  { icon: '📰', label: 'Current Affairs', hint: 'PIB daily articles · read · optional AI test', cls: 'practice-icon', run: () => setTab('currentaffairs') },
   { icon: '🛠', label: 'Study Suite', hint: 'Notes · Vault · Teacher · Roadmap · Debate · Content Studio', cls: 'practice-icon', run: () => actionSheet('Study Suite', '', STUDIO_NAV.map(([k, i, l]) => ({ icon: i, label: l, hint: STUDIO_LABELS[k], run: () => setTab(k) }))) },
   { icon: '🏛', label: 'UPSC Preparation Centre', hint: 'Syllabus · Memorisation · Flashcards · Planner · Current Affairs · Doubts', cls: 'practice-icon', run: () => actionSheet('UPSC Preparation Centre', '', UPSC_NAV.map(([k, i, l]) => ({ icon: i, label: l, hint: UPSC_LABELS[k], run: () => setTab(k) }))) },
   { icon: '⚙', label: 'Settings', hint: 'Profile, AI keys, languages, data', cls: 'practice-icon', run: () => setTab('settings') },
@@ -196,7 +199,7 @@ window.addEventListener('online', () => { updateNet(); toast('Back online — AI
 window.addEventListener('offline', () => { updateNet(); toast('Offline — your quizzes keep working'); });
 updateNet();
 
-function render() { if (play) { renderPlayer(); return; } const tab = db.activeTab || 'home'; markNav(tab); ({ home, quizzes: library, create: () => creator(), revision: revisionPage, search: searchPage, reports, ai: aiStudio, tools, settings, mocks: () => lazyPage('mocks'), notebook: () => lazyPage('notebook'), achievements: () => lazyPage('achievements'), analyser: () => lazyPage('analyser'), predictor: () => lazyPage('predictor'), ...Object.fromEntries(UPSC_TABS.map(k => [k, () => upscPage(k)])), ...Object.fromEntries(STUDIO_TABS.map(k => [k, () => studioPage(k)])) }[tab] || home)(); }
+function render() { if (play) { renderPlayer(); return; } const tab = db.activeTab || 'home'; markNav(tab); ({ home, quizzes: library, create: () => creator(), revision: revisionPage, search: searchPage, reports, ai: aiStudio, tools, settings, mocks: () => lazyPage('mocks'), notebook: () => lazyPage('notebook'), achievements: () => lazyPage('achievements'), analyser: () => lazyPage('analyser'), predictor: () => lazyPage('predictor'), ...Object.fromEntries(UPSC_TABS.map(k => [k, () => upscPage(k)])), ...Object.fromEntries(STUDIO_TABS.map(k => [k, () => studioPage(k)])), currentaffairs: () => studioPage('currentaffairs') }[tab] || home)(); }
 
 /* ------------------------------ HOME ------------------------------ */
 function home() {
@@ -1011,6 +1014,7 @@ function aiGenerator(preset = {}) {
   const examName = () => { const v = $('#aiExam', el).value; return v === '__custom' ? ($('#aiExamCustom', el).value.trim() || 'General competitive exam') : v; };
   $('#aiExam', el).onchange = () => { $('#examCustomBox', el).hidden = $('#aiExam', el).value !== '__custom'; if (!$('#examCustomBox', el).hidden) $('#aiExamCustom', el).focus(); };
   const syncTypes = () => { $$('[data-type]', el).forEach(b => b.classList.toggle('active', types.has(b.dataset.type))); $('#typeCount', el).textContent = `· ${types.size} of ${Object.keys(GEN_TYPES).length} selected`; };
+  if (preset.source === 'paste' && preset.sourceText) { $('#aiPaste', el).value = preset.sourceText; setSource('paste'); } // preset text (Current Affairs, Notes, Vault…) fills the paste box
   $$('[data-type]', el).forEach(b => b.onclick = () => { const k = b.dataset.type; if (types.has(k)) { if (types.size > 1) types.delete(k); else toast('Keep at least one question type'); } else types.add(k); syncTypes(); });
   $('#typesAll', el).onclick = () => { Object.keys(GEN_TYPES).forEach(k => types.add(k)); syncTypes(); };
   $('#typesNone', el).onclick = () => { const keep = [...types][0] || 'mcq'; types.clear(); types.add(keep); syncTypes(); toast('Cleared — one type must stay selected'); };
@@ -1723,4 +1727,5 @@ window.addEventListener('beforeunload', () => savePlay());
 document.addEventListener('visibilitychange', () => { if (!play) return; if (document.hidden) { savePlay(); play.away = true; } else { play.away = false; play.qEnter = Date.now(); } });
 
 render(); updateCounts();
+initCaAuto(() => upscCtx(), () => db, toast);
 initAssist({ get db() { return db; }, view, save, toast, modal, confirmBox, md, AI, buildProfile, dueItems, isPlaying: () => !!play, getEditor: () => currentQuiz });

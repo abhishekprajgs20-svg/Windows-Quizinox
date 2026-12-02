@@ -238,3 +238,12 @@ New sidebar group **STUDY SUITE** (also in the mobile More menu). The UPSC overv
 Also new in 3.2: **detailed OMR evaluation** after submission (stats, question-wise table, evaluated / as-submitted OMR sheet as PNG or PDF, full-evaluation PDF); **multi-AI rotation** (Settings → AI → "Use several AIs together"): tick Gemini + Groq (etc.) and requests rotate across the keys of all ticked AIs (the answer still comes from one AI; automatic fallback and the per-key rotation are unchanged; switch off for the old behaviour).
 
 **Voice input** (everywhere a 🎤 appears): Chrome-type browsers use the built-in speech API; Android and Windows apps record the microphone and transcribe with your own Gemini or Groq key. Android: the CI workflow now adds the RECORD_AUDIO permission to the manifest (the app asks on first use). Windows: the microphone is allowed for the app window only.
+
+
+## QUIZINOX 3.3.0 — CURRENT AFFAIRS (PIB daily)
+New sidebar item **📰 Current Affairs** (also in the mobile More menu, with a "new articles" badge).
+- **Automatic download**: while the app is open it checks pib.gov.in for new press releases (on start, about every 3 hours, and when you return to the app) — one small request, no button needed. Articles are saved offline and shared with the UPSC *Current Affairs Hub* (one store, no duplicates). The app cannot download while it is closed; the next launch fetches everything new. Switch auto-download off under ⚙ Settings.
+- **Reading**: day-wise list (Today / Yesterday / dates), filters (day, ministry, read/unread, bookmarked), search, full-article reader ("Load full article" reads the PIB page), bookmark, personal note, save to Notes, optional AI summary.
+- **Optional AI tests**: nothing is generated automatically. Press "✦ 5/10 questions" on an article, "Create today's test" on a day, or tick several articles → "Create test from selected". It uses the existing AI Question Generator and quiz engine (all question types, explanation styles, save to library).
+- Fix: the AI Question Generator now pre-fills its paste box when another screen (Current Affairs, Notes, Vault, Hub) sends it text.
+Limits: PIB can change its feed address or page layout (the feed address is editable in Settings; if the RSS feed fails, the app falls back to PIB's "all releases" page with approximate dates). A plain browser may block PIB (CORS); the Android and Windows apps fetch directly.
