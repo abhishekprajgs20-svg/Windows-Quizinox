@@ -43,11 +43,13 @@ function explanationLines(value) {
 }
 const L = i => String.fromCharCode(65 + i);
 const STORE = 'quizinox_local_v1', PLAY_STORE = 'quizinox_play_v1';
-const APP_VERSION = '3.3.0';
+const APP_VERSION = '3.4.0';
 const defaultState = () => ({ quizzes: [], attempts: [], notebook: { items: {} }, notebookSeeded: false, achSeen: [], analyser: [], shuffleHistory: {}, bookmarks: {}, revision: {}, revStats: { mastered: 0 }, aiAnalysis: null, aiLog: {}, settings: { name: 'Learner', geminiKey: '', aiKeys: [], aiModel: AI.FALLBACK_CHAIN[0], aiModels: {}, aiPrimary: 'gemini', aiMode: 'auto', aiOrder: AI.DEFAULT_ORDER.slice(), aiDisabled: {}, aiCross: true, aiGuard: true, puterLinked: false, puterModel: '', customBaseUrl: '', aiModelLists: {}, aiAutoFallback: true, analystDaily: 5, tutorLang: 'English', langMode: 'single', langs: ['original'], aiSource: 'default', aiLogin: { enabled: {}, models: {}, order: [], modelList: [] }, aiWeb: { site: 'chatgpt', customUrl: '' } }, activeTab: 'home' });
 let db = load();
 let currentQuiz = null, play = null, toastTimer = null, lastResult = null;
 AI.initAI({ getSettings: () => db.settings, saveSettings: () => save(), askWeb: o => askWebChat(o) });
+AI.setUsageSink(e => { const L = (db.aiUsageLog ||= []); L.unshift({ id: uid(), section: (typeof labels !== 'undefined' && labels[db.activeTab]) || db.activeTab || '', ...e }); pruneAiLog(); save(); });
+setTimeout(() => { if (pruneAiLog()) save(); }, 3000); setInterval(() => { if (pruneAiLog()) save(); }, 6 * 3600000);
 
 function normalizeState(d) {
   const base = defaultState(); d = d && typeof d === 'object' ? d : {};
@@ -766,7 +768,7 @@ function tools() {
   <div class="tool-card"><div class="tool-icon">😂</div><h3>Emoji formatter</h3><p>Converts Q.1) / numbered questions into the 😂-separated quiz format, expanding 1️⃣ 2️⃣ points.</p><button class="secondary" id="txtFormat">Format a TXT file</button></div>
   <div class="tool-card"><div class="tool-icon">⇩</div><h3>Backup & restore</h3><p>Export all quizzes, attempts and settings to one JSON file, or restore one.</p><button class="secondary" id="backupBtn">Export backup</button><button class="textbtn" id="restoreBtn">Restore from backup →</button></div>
   <div class="tool-card"><div class="tool-icon">📤</div><h3>Export quiz</h3><p>Save a quiz as JSON, TXT (😂 format) or a printable PDF.</p><button class="secondary" id="exportPick">Choose quiz to export</button></div>
-  <div class="tool-card"><div class="tool-icon">✦</div><h3>AI question generator</h3><p>Online · Gemini free. UPSC MCQs, statements, match, assertion-reason and more from a topic, PDF or notes.</p><button class="secondary" id="aiOpen">Open AI generator</button></div>
+  <div class="tool-card"><div class="tool-icon">✦</div><h3>AI question generator</h3><p>Online · free Quizinox AI. UPSC MCQs, statements, match, assertion-reason and more from a topic, PDF or notes.</p><button class="secondary" id="aiOpen">Open AI generator</button></div>
   </div><div class="notice">🔐 Files are processed on your device. Scanned (image-only) PDFs have no text layer — use the AI generator with a text PDF instead.</div>`;
   $('#toolImport').onclick = () => $('#fileInput').click(); $('#pdfToTxt').onclick = () => openPdfStudio(); $('#openCoachingSuite').onclick = () => openCoachingSuite(); $('#txtFix').onclick = () => txtTool('fix'); $('#txtFormat').onclick = () => txtTool('format'); $('#backupBtn').onclick = backup; $('#restoreBtn').onclick = () => $('#restoreInput').click();
   $('#exportPick').onclick = () => { if (!db.quizzes.length) return toast('No quizzes to export'); actionSheet('Export which quiz?', '', db.quizzes.slice(0, 30).map(q => ({ icon: '▤', label: q.title, hint: `${q.questions.length} questions`, run: () => exportQuiz(q) }))); };
@@ -995,7 +997,7 @@ function aiGenerator(preset = {}) {
   let sourceText = preset.sourceText || ''; let source = preset.source || 'topic'; let cancel = null; let generated = [];
   const types = new Set(preset.types || ['mcq', 'statement']);
   const weak = buildProfile().topics.filter(t => t.total >= 2).slice(0, 5).map(t => t.key);
-  const { el, close } = modal(`<div class="eyebrow">AI · ONLINE · GEMINI FREE</div><h2>AI question generator</h2><p>UPSC-level questions from a topic, a PDF / TXT, pasted notes or your weak topics.</p>
+  const { el, close } = modal(`<div class="eyebrow">QUIZINOX AI · ONLINE</div><h2>AI question generator</h2><p>UPSC-level questions from a topic, a PDF / TXT, pasted notes or your weak topics.</p>
    <div class="seg" id="genSource">${[['topic', '✎ Topic'], ['file', '📄 PDF / TXT'], ['paste', '⎘ Paste notes'], ['weak', '◎ My weak topics']].map(([k, l]) => `<button data-src="${k}" class="${k === source ? 'active' : ''}">${l}</button>`).join('')}</div>
    <label>Topic / instructions<input id="aiTopic" value="${esc(preset.topic || '')}" placeholder="e.g. Indian Polity — Fundamental Rights (Articles 12–35)"/></label>
    <div class="file-slots" id="genFileBox" hidden><button class="file-slot" id="aiSrc"><span>📄</span><b>Choose notes / PDF</b><small id="aiSrcName">TXT or text PDF</small></button></div>
@@ -1008,7 +1010,7 @@ function aiGenerator(preset = {}) {
    <div class="notice compact" id="aiBudget"></div>
    <div class="progress small" id="genProg" hidden><i style="width:0%"></i></div><div class="muted" id="aiStatus"></div><div id="genPreview"></div>
    <div class="dialog-actions"><button class="secondary" id="aiCancel" hidden>Stop</button><button class="primary" id="aiGo">✦ Generate</button></div>`, { wide: true });
-  const budget = () => { const n = Number($('#aiCount', el).value); const per = explPer($('#aiExpl', el).value); const nAi = [...types].every(t => GEN_TYPES[t].local) ? 0 : n; const req = Math.ceil(nAi / per); const pp = AI.primaryProvider(), m = AI.selectedModel(pp); const ready = AI.getKeys().filter(k => k.enabled !== false && k.status !== 'invalid').length; $('#aiBudget', el).innerHTML = `Uses about <b>${req} AI request${req > 1 ? 's' : ''}</b> (${per} questions per request). Main AI: <b>${esc(AI.providerName(pp))}</b> · ${esc(AI.modelLabel(pp, m) || 'default model')} — free quota left today: ~<b>${AI.remainingLabel(m, pp)}</b> across ${ready} key(s). If it fails, the next AI takes over automatically.`; };
+  const budget = () => { const n = Number($('#aiCount', el).value); const per = explPer($('#aiExpl', el).value); const nAi = [...types].every(t => GEN_TYPES[t].local) ? 0 : n; const req = Math.ceil(nAi / per); const pp = AI.primaryProvider(), m = AI.selectedModel(pp); const ready = AI.getKeys().filter(k => k.enabled !== false && k.status !== 'invalid').length; $('#aiBudget', el).innerHTML = `Uses about <b>${req} AI request${req > 1 ? 's' : ''}</b> (${per} questions per request). Quizinox AI — free quota left today: ~<b>${AI.remainingLabel(m, pp)}</b> across ${ready} key(s). If it fails, the next AI takes over automatically.`; };
   const setSource = k => { source = k; $$('#genSource button', el).forEach(b => b.classList.toggle('active', b.dataset.src === k)); $('#genFileBox', el).hidden = k !== 'file'; $('#genPasteBox', el).hidden = k !== 'paste'; if (k === 'weak') { if (!weak.length) { toast('Complete a few quizzes first so weak topics can be found'); } else $('#aiTopic', el).value = 'My weak topics: ' + weak.join('; '); } };
   $$('#genSource button', el).forEach(b => b.onclick = () => setSource(b.dataset.src)); setSource(source);
   const examName = () => { const v = $('#aiExam', el).value; return v === '__custom' ? ($('#aiExamCustom', el).value.trim() || 'General competitive exam') : v; };
@@ -1091,7 +1093,7 @@ const tCache = new Map();
 async function translateBatch(texts, tl, sl = 'auto', opts = {}) { return translateTexts(texts, tl, { sl, ...opts }); }
 /** Translates questions in groups of 8, calling onGroup after each so finished work can be saved and resumed. */
 async function translateQuestionSet(qs, code, { onProgress = () => {}, onGroup = () => {}, signal, start = [] } = {}) {
-  const out = start.length ? start.slice() : []; const G = 8; let kept = 0;
+  const out = start.length ? start.slice() : []; const G = 25; let kept = 0;
   for (let g = out.length; g < qs.length; g += G) {
     const part = qs.slice(g, g + G), flat = [], map = [];
     part.forEach((q, i) => { flat.push(q.text); map.push([i, 'q']); q.options.forEach((o, j) => { flat.push(o); map.push([i, 'o', j]); }); flat.push(q.explanation || ''); map.push([i, 'e']); });
@@ -1262,6 +1264,19 @@ function setupAiAccounts(st) {
 }
 
 /* ------------------------------ SETTINGS ------------------------------ */
+/* v3.4 — AI response log (Settings only): which AI / key / model answered each response. Kept for 7 days, then deleted automatically. */
+const AI_LOG_MS = 7 * 86400000;
+function pruneAiLog() { if (!Array.isArray(db.aiUsageLog)) return false; const cut = Date.now() - AI_LOG_MS; const n = db.aiUsageLog.length; db.aiUsageLog = db.aiUsageLog.filter(e => e && e.at >= cut).slice(0, 800); return n !== db.aiUsageLog.length; }
+function drawAiLog() {
+  const box = $('#aiLogPanel'); if (!box) return; pruneAiLog(); const L = db.aiUsageLog || []; const ok = L.filter(e => e.ok).length; const by = {};
+  L.filter(e => e.ok).forEach(e => { const k = `${e.providerName || e.provider} · ${e.modelLabel || e.model}`; const b = by[k] ||= { n: 0, keys: {} }; b.n++; const kk = `${e.keyLabel || 'key'}${e.keyTail ? ' ••' + e.keyTail : ''}`; b.keys[kk] = (b.keys[kk] || 0) + 1; });
+  const t = ts => new Date(ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  box.innerHTML = `<div class="panel-head"><div><h3>AI response log · last 7 days</h3><p>Which AI, API key and model produced each response. This is the only place these details are shown; records older than 7 days are deleted automatically.</p></div>${L.length ? '<button class="textbtn danger-text" id="aiLogClear">Clear log</button>' : ''}</div>
+   <div class="muted">${L.length} response${L.length === 1 ? '' : 's'} · ${ok} successful · ${L.length - ok} failed</div>
+   ${Object.entries(by).map(([k, b]) => `<div class="muted" style="margin:4px 0"><b>${esc(k)}</b> — ${b.n} response${b.n > 1 ? 's' : ''} · ${Object.entries(b.keys).map(([a, n]) => `${esc(a)}: ${n}`).join(', ')}</div>`).join('')}
+   <div class="oe-scroll" style="max-height:340px;overflow:auto"><table class="oe-table"><thead><tr><th>Time</th><th>Section</th><th>AI</th><th>Key</th><th>Model</th><th>Result</th><th>Time (s)</th><th>Size</th><th>Notes</th></tr></thead><tbody>${L.slice(0, 120).map(e => `<tr><td>${t(e.at)}</td><td>${esc(e.section || '')}</td><td>${esc(e.providerName || e.provider || '—')}</td><td>${esc(e.keyLabel || '—')}${e.keyTail ? ' ••' + esc(e.keyTail) : ''}</td><td>${esc(e.modelLabel || e.model || '—')}</td><td>${e.ok ? '✓ ok' : '✕ failed'}</td><td>${(e.ms / 1000).toFixed(1)}</td><td>${e.inChars || 0}→${e.outChars || 0}</td><td style="white-space:normal;min-width:160px">${esc([...(e.notes || []), e.error].filter(Boolean).join(' · '))}</td></tr>`).join('') || '<tr><td colspan="9">No AI responses recorded yet.</td></tr>'}</tbody></table></div>`;
+  $('#aiLogClear')?.addEventListener('click', async () => { if (await confirmBox('Clear the AI response log?', 'Only this log is removed.', 'Clear', true)) { db.aiUsageLog = []; save(); drawAiLog(); } });
+}
 function settings() {
   const usedKB = Store.sizeKB(STORE), used = usedKB >= 1024 ? `${(usedKB / 1024).toFixed(1)} MB` : `${usedKB} KB`;
   const st = db.settings;
@@ -1286,6 +1301,7 @@ function settings() {
   <h4>Fallback order</h4><p class="muted">If the main AI fails, QUIZINOX tries these providers top to bottom (only those that have a key). Use ▲ ▼ to reorder, untick to skip one.</p>
   <div id="orderList" class="order-list"></div>
   <div class="panel" style="margin:10px 0;border-color:#5b4ab0"><label class="check"><input type="checkbox" id="aiMulti" ${st.aiMulti === true ? 'checked' : ''}/> <b>Use several AIs together (rotation)</b></label><div class="muted">Each answer still comes from one AI, but successive requests rotate across the keys of <b>all ticked AIs</b> (for example Gemini + Groq) instead of using only the preferred provider. If one fails, the next ticked AI takes over. The per-key rotation inside each AI keeps working as before. Turn off to go back to “preferred provider first”.</div><div id="multiList" class="multi-list">${AI.DEFAULT_ORDER.filter(p => AI.keysOf(p).length).map(p => `<label class="check"><input type="checkbox" data-mp="${p}" ${(st.aiMultiProviders || AI.DEFAULT_ORDER.filter(x => AI.keysOf(x).length)).includes(p) ? 'checked' : ''}/> ${esc(AI.PROVIDERS[p].name)} <small class="muted">· ${AI.keysOf(p).length} key${AI.keysOf(p).length > 1 ? 's' : ''}</small></label>`).join('') || '<div class="muted">Add API keys of two or more providers below to use this.</div>'}</div></div>
+  <div class="panel" id="aiLogPanel" style="margin:10px 0"></div>
   <label class="check"><input type="checkbox" id="aiFallback" ${st.aiAutoFallback === false ? '' : 'checked'}/> If a model is busy, missing or out of quota, try the provider's other models</label>
   <label class="check"><input type="checkbox" id="aiCross" ${st.aiCross === false ? '' : 'checked'}/> If every key of a provider fails, continue the job on the next provider</label>
   <label class="check"><input type="checkbox" id="aiGuard" ${st.aiGuard === false ? '' : 'checked'}/> Free-tier guard — stay under ${Math.round(AI.SAFETY * 100)}% of the published free limits (paid Gemini keys skip it)</label>
@@ -1340,6 +1356,7 @@ function settings() {
   $('#newProv').onchange = syncAddForm;
   $('#newKey').oninput = () => { const v = $('#newKey').value.trim(); if (v.length > 12) { const d = AI.detectProvider(v, ''); if (d && d !== $('#newProv').value) { $('#newProv').value = d; syncAddForm(); } } };
   $('#aiPrimary').onchange = () => { ui.primary = $('#aiPrimary').value; fillModels(); };
+  drawAiLog();
   $('#addKey').onclick = () => { const provider = $('#newProv').value, key = $('#newKey').value.trim(); if (key.length < 8) return toast('Paste a valid API key'); if (provider === 'custom') { const u = $('#customBase').value.trim(); if (!/^https?:\/\//i.test(u)) return toast('Enter the base URL of your endpoint (https://…/v1)'); st.customBaseUrl = u.replace(/\/+$/, ''); } const n = addKeys([{ label: $('#newKeyLabel').value.trim(), key, provider, tier: $('#newTier').value }]); $('#newKey').value = ''; $('#newKeyLabel').value = ''; toast(n ? 'Key added ✓ — tap Test to check it' : 'This key is already saved'); };
   $('#bulkKeys').onclick = () => { const { el, close } = modal(`<div class="eyebrow">AI KEYS</div><h2>Paste many keys</h2><p>One key per line. Optional label: <code>Label = key</code>. The provider is detected from the key (Gemini, Groq, OpenRouter, Claude…); keys it cannot recognise use the provider below.</p><label>Provider for unrecognised keys<select id="bulkProv">${AI.DEFAULT_ORDER.map(p => `<option value="${p}" ${p === $('#newProv').value ? 'selected' : ''}>${esc(P[p].name)}</option>`).join('')}</select></label><textarea id="bulkKeyText" rows="7" placeholder="AIza...\nGmail 2 = AIza...\ngsk_..."></textarea><div class="dialog-actions"><button class="primary" id="bulkKeyAdd">Add keys</button></div>`, { wide: true }); $('#bulkKeyAdd', el).onclick = () => { const dflt = $('#bulkProv', el).value; const list = $('#bulkKeyText', el).value.split(/\n+/).map(l => l.trim()).filter(Boolean).map(l => { const m = l.match(/^(.*?)\s*[=:]\s*(\S{8,})$/); const key = m ? m[2] : l, label = m ? m[1].trim() : ''; return { label, key, provider: AI.detectProvider(key, dflt), tier: 'free' }; }).filter(x => x.key.length >= 8 && !/\s/.test(x.key)); const n = addKeys(list); close(); toast(`${n} key(s) added`); }; };
   $('#testKeys').onclick = async () => { const keys = (st.aiKeys || []).filter(k => k.enabled !== false); if (!keys.length) return toast('Add a key first'); toast(`Testing ${keys.length} key(s)…`); let ok = 0; for (const k of keys) { try { const r = await AI.testKey(k.id); if (r.ok) ok++; } catch { /* shown in list */ } renderKeys(); } toast(`${ok}/${keys.length} key(s) working`, 4000); };
@@ -1563,7 +1580,7 @@ Give 2-5 weakSubjects, up to 4 repeatedMistakes, exactly 7 plan days, 3-5 tips.`
     try {
       const r = await AI.aiCall(prompt, { json: true, maxTokens: 4096, temperature: 0.5, onStatus: m => st.textContent = m });
       const data = AI.parseJsonLoose(r.text);
-      aiLogToday().analyst++; db.aiAnalysis = { date: new Date().toISOString(), attempts: pr.attempts, model: AI.modelLabel(r.provider, r.model), data }; save();
+      aiLogToday().analyst++; db.aiAnalysis = { date: new Date().toISOString(), attempts: pr.attempts, model: 'Quizinox AI', data }; save();
       st.textContent = ''; $('#analystReport').innerHTML = renderAnalysis(db.aiAnalysis); toast('AI analysis ready ✓');
     } catch (e) { st.innerHTML = `<span class="red-text">✕ ${esc(e.message)}</span>`; }
     finally { btn.disabled = false; btn.textContent = '✦ Analyse with AI'; }
@@ -1618,7 +1635,7 @@ ${(snap.options || []).map((o, i) => `${L(i)}. ${o}`).join('\n')}
 Correct answer: ${L(snap.correct)}. ${snap.options?.[snap.correct] || ''}
 ${snap.explanation ? `Explanation given in the quiz: ${String(snap.explanation).slice(0, 1500)}\n` : ''}${snap.selected != null && snap.selected !== snap.correct ? `The student chose ${L(snap.selected)} (wrong).\n` : ''}
 Task: ${task}`;
-    try { const r = await AI.aiCall(prompt, { json: false, maxTokens: 1200, temperature: 0.35, onStatus: m => st.textContent = m }); AI.cacheSet(key, r.text); aiLogToday().tutor++; save(); st.textContent = ''; show(r.text, `Answered by ${AI.modelLabel(r.provider, r.model)}`); }
+    try { const r = await AI.aiCall(prompt, { json: false, maxTokens: 1200, temperature: 0.35, onStatus: m => st.textContent = m }); AI.cacheSet(key, r.text); aiLogToday().tutor++; save(); st.textContent = ''; show(r.text, 'Answered by Quizinox AI'); }
     catch (e) { out.innerHTML = ''; st.innerHTML = `<span class="red-text">✕ ${esc(e.message)}</span>`; }
     finally { $$('[data-tm]', el).forEach(b => b.disabled = false); $('#tutorAsk', el).disabled = false; }
   };
@@ -1632,7 +1649,7 @@ Task: ${task}`;
 function aiStudio() {
   const keys = AI.getKeys(), healthy = keys.filter(k => k.enabled !== false && k.status !== 'invalid').length, pp = AI.primaryProvider(), m = AI.selectedModel(pp), mode = db.settings.aiMode || 'auto', login = (AI.puterLinked() && mode !== 'api') || AI.aiSource() === 'web';
   view.innerHTML = `<div class="page-title"><div><div class="eyebrow">ONLINE · OPTIONAL · MULTI-AI</div><h1>AI Study Studio</h1><p>AI only runs when you tap a button. Keys and providers back each other up — if one fails, the next AI continues the work.</p></div><button class="secondary" id="aiKeysBtn">⚙ AI keys (${keys.length})</button></div>
-  <div class="stats-grid"><div class="stat-card"><div class="stat-icon purple">⚿</div><small>API KEYS${login ? ' + LOGIN' : ''}</small><strong>${healthy}/${keys.length}</strong><span>${keys.length ? 'healthy keys' : login ? 'Using Puter login' : 'Add a free key in Settings'}</span></div><div class="stat-card"><div class="stat-icon blue">✦</div><small>${login ? 'PRIMARY · LOGIN' : 'MAIN AI'}</small><strong class="small-strong">${esc(login ? 'Puter login' : AI.providerName(pp))}</strong><span>${esc(login ? (db.settings.puterModel || 'default model') : (AI.modelLabel(pp, m) || 'default model'))}${db.settings.aiCross === false ? '' : ' · auto-switch on'}</span></div><div class="stat-card"><div class="stat-icon green">↯</div><small>REQUESTS TODAY</small><strong>${AI.todayTotal()}</strong><span>~${AI.remainingLabel(m, pp)} left on main AI today</span></div><div class="stat-card"><div class="stat-icon amber">◎</div><small>ANALYST RUNS LEFT</small><strong>${analystRemaining()}</strong><span>of ${db.settings.analystDaily}/day</span></div></div>
+  <div class="stats-grid"><div class="stat-card"><div class="stat-icon purple">⚿</div><small>API KEYS${login ? ' + LOGIN' : ''}</small><strong>${healthy}/${keys.length}</strong><span>${keys.length ? 'healthy keys' : login ? 'Using Puter login' : 'Add a free key in Settings'}</span></div><div class="stat-card"><div class="stat-icon blue">✦</div><small>${login ? 'PRIMARY · LOGIN' : 'MAIN AI'}</small><strong class="small-strong">Quizinox AI</strong><span>${healthy}/${keys.length} key(s) ready${db.settings.aiCross === false ? '' : ' · auto-switch on'}</span></div><div class="stat-card"><div class="stat-icon green">↯</div><small>REQUESTS TODAY</small><strong>${AI.todayTotal()}</strong><span>~${AI.remainingLabel(m, pp)} left on main AI today</span></div><div class="stat-card"><div class="stat-icon amber">◎</div><small>ANALYST RUNS LEFT</small><strong>${analystRemaining()}</strong><span>of ${db.settings.analystDaily}/day</span></div></div>
   ${keys.length || login ? '' : '<div class="notice">🔑 To use AI, add a free key (Gemini, Groq, OpenRouter…) in Settings → AI, or sign in with Puter. Add several — if one fails or runs out, the next is used automatically.</div>'}
   <div class="tool-grid ai-grid">
    <div class="tool-card featured"><div class="tool-icon">🤖</div><h3>AI Personal Study Analyst</h3><p>Analyses all your attempts: weak subjects, repeated mistakes, accuracy, speed — then gives a personalised 7-day plan. 1 request per analysis.</p><button class="primary" id="goAnalyst">Open analyst</button></div>
@@ -1650,7 +1667,7 @@ function aiStudio() {
     const q = $('#doubtText').value.trim(); if (q.length < 5) return toast('Type your doubt first'); const lang = $('#doubtLang').value; db.settings.tutorLang = lang; save();
     const dMode = db.settings.doubtMode || 'detailed', dLen = $('#doubtLen').value; db.settings.doubtLen = dLen; save(); const key = 'doubt:' + AI.hash(q + '§' + lang + '§' + dMode + '§' + dLen); const out = $('#doubtOut'), st = $('#doubtStatus'); const c = AI.cacheGet(key); if (c) { out.innerHTML = `<div class="ai-answer">${md(c)}</div>`; st.textContent = 'Saved answer · no AI request used'; return; }
     const b = $('#doubtAsk'); b.disabled = true; out.innerHTML = '<div class="ai-loading"><i></i><i></i><i></i></div>';
-    try { const r = await AI.aiCall(answerPrompt({ q: q.slice(0, 1500), mode: dMode, length: dLen, lang }), { json: false, system: SYSTEM_PROMPT, maxTokens: dLen === 'long' ? 3200 : dLen === 'short' ? 700 : 1800, temperature: 0.4, onStatus: m => st.textContent = m }); AI.cacheSet(key, r.text); drawDoubtHist(); st.textContent = `Answered by ${AI.modelLabel(r.provider, r.model)}`; out.innerHTML = `<div class="ai-answer">${md(r.text)}</div>`; }
+    try { const r = await AI.aiCall(answerPrompt({ q: q.slice(0, 1500), mode: dMode, length: dLen, lang }), { json: false, system: SYSTEM_PROMPT, maxTokens: dLen === 'long' ? 3200 : dLen === 'short' ? 700 : 1800, temperature: 0.4, onStatus: m => st.textContent = m }); AI.cacheSet(key, r.text); drawDoubtHist(); st.textContent = 'Answered by Quizinox AI'; out.innerHTML = `<div class="ai-answer">${md(r.text)}</div>`; }
     catch (e) { out.innerHTML = ''; st.innerHTML = `<span class="red-text">✕ ${esc(e.message)}</span>`; } finally { b.disabled = false; }
   };
 }

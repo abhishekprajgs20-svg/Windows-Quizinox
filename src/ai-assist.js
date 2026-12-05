@@ -72,7 +72,7 @@ const cur = () => convs().find(c => c.id === st.convId);
 const newConv = tab => { const c = { id: uid(), tab, section: labelOf(tab), title: 'New chat', msgs: [], at: Date.now() }; convs().unshift(c); if (convs().length > 250) convs().length = 250; st.convId = c.id; X.save(); return c; };
 function logAnswer(prompt, r, opts) {
   if (opts?.json || opts?.noLog) return; const l = store().log; const m = String(prompt).match(/(?:Student's (?:message|doubt|question)|Question|Doubt):\s*([\s\S]{3,400})$/i);
-  l.unshift({ id: uid(), at: Date.now(), tab: X.db.activeTab || 'home', section: labelOf(X.db.activeTab || 'home'), prompt: (m ? m[1] : String(prompt)).replace(/\s+/g, ' ').slice(0, 220), text: String(r.text || '').slice(0, 7000), model: safe(() => `${X.AI.providerName(r.provider)} · ${X.AI.modelLabel(r.provider, r.model)}`, '') });
+  l.unshift({ id: uid(), at: Date.now(), tab: X.db.activeTab || 'home', section: labelOf(X.db.activeTab || 'home'), prompt: (m ? m[1] : String(prompt)).replace(/\s+/g, ' ').slice(0, 220), text: String(r.text || '').slice(0, 7000), model: safe(() => 'Quizinox AI', '') });
   if (l.length > 300) l.length = 300; X.save();
 }
 export function initAssist(ctx) {
@@ -122,7 +122,7 @@ async function send(text, regen = false) {
   let c = cur(); if (!c) c = newConv(st.tab); if (!regen) { c.msgs.push({ role: 'user', text: q }); if (c.title === 'New chat') c.title = q.slice(0, 48); } c.at = Date.now(); st.busy = true; abort = new AbortController(); X.save(); draw();
   const hist = c.msgs.filter(m => !m.err).slice(-7, -1).map(m => `${m.role === 'user' ? 'Student' : 'Assistant'}: ${m.text.slice(0, 900)}`).join('\n');
   const ctxText = st.useCtx ? ((st.extraCtx ? st.extraCtx + '\n' : '') + safe(() => secOf(st.tab).ctx(), '')) : '';
-  try { const r = await X.AI.aiCall(answerPrompt({ q, mode: st.mode, length: st.length, lang: st.lang, context: ctxText, history: hist }), { json: false, system: SYSTEM, maxTokens: st.length === 'long' ? 3200 : st.length === 'short' ? 700 : 1800, temperature: 0.5, signal: abort.signal, noLog: true, onStatus: m => { const e = $('#aiSt'); if (e) e.textContent = m; } }); c.msgs.push({ role: 'ai', text: r.text, model: `${X.AI.providerName(r.provider)} · ${X.AI.modelLabel(r.provider, r.model)}`, mode: st.mode }); }
+  try { const r = await X.AI.aiCall(answerPrompt({ q, mode: st.mode, length: st.length, lang: st.lang, context: ctxText, history: hist }), { json: false, system: SYSTEM, maxTokens: st.length === 'long' ? 3200 : st.length === 'short' ? 700 : 1800, temperature: 0.5, signal: abort.signal, noLog: true, onStatus: m => { const e = $('#aiSt'); if (e) e.textContent = m; } }); c.msgs.push({ role: 'ai', text: r.text, model: 'Quizinox AI', mode: st.mode }); }
   catch (e) { c.msgs.push({ role: 'ai', err: true, text: e.code === 'abort' ? 'Stopped.' : e.message }); }
   st.busy = false; abort = null; X.save(); if (panel) draw();
 }

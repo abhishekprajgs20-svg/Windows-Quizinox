@@ -60,38 +60,33 @@ async function translateChunk(input, tl, sl, attemptsMax = 7) {
 }
 
 /**
- * Translate an array of strings. Never throws for a single bad string: it halves the batch, then
- * falls back to one-by-one, and finally keeps the original text for that item (reported in stats.kept).
+ * Translate an array of strings — same fast process as the TXT/PDF translator: big chunks (≈5000 URL-encoded chars), several requests in parallel.
+ * A bad batch is split in halves and, as a last resort, retried one by one; nothing is silently lost or mis-ordered.
  */
+const encLen = s => encodeURIComponent(s).length;
 export async function translateTexts(texts, tl, { sl = 'auto', onProgress = () => {}, signal } = {}) {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('Internet connection required. Already-translated languages still work offline.');
   const out = new Array(texts.length); const ids = [];
   texts.forEach((x, i) => { if (String(x ?? '').trim() && !/^[\d\s.,:;%+\-–—()/]+$/.test(String(x))) ids.push(i); else out[i] = x; });
-  // pack into small chunks (≈1400 chars, ≤12 items) — big chunks are what triggers rate-limits and truncation
-  const chunks = []; let cur = [], n = 0;
-  for (const i of ids) { const len = String(texts[i]).length + SEP.length + 4; if (cur.length && (n + len > 1400 || cur.length >= 12)) { chunks.push(cur); cur = []; n = 0; } cur.push(i); n += len; }
+  const LIMIT = 5000, SEPLEN = encLen('\n' + SEP + '\n'); const chunks = []; let cur = [], n = 0;
+  for (const i of ids) { const len = encLen(String(texts[i]).slice(0, 4500)) + SEPLEN; if (cur.length && (n + len > LIMIT || cur.length >= 80)) { chunks.push(cur); cur = []; n = 0; } cur.push(i); n += len; }
   if (cur.length) chunks.push(cur);
-  const stats = { total: ids.length, done: 0, kept: 0, retries: 0 };
-  async function run(g, depth = 0) {
+  const stats = { total: ids.length, done: 0, kept: 0 };
+  async function run(g) {
     if (signal?.aborted) throw Object.assign(new Error('Stopped'), { code: 'abort' });
     try {
-      if (g.length === 1) { const t = await translateChunk(String(texts[g[0]]).slice(0, 4500), tl, sl); out[g[0]] = t; }
-      else {
-        const val = await translateChunk(g.map(i => texts[i]).join('\n' + SEP + '\n'), tl, sl); const parts = val.split(SEP_RE);
-        if (parts.length !== g.length) throw new HttpError('Batch formatting changed', -1);
-        g.forEach((i, j) => { out[i] = parts[j].trim() || texts[i]; });
-      }
+      if (g.length === 1) out[g[0]] = await translateChunk(String(texts[g[0]]).slice(0, 4500), tl, sl);
+      else { const val = await translateChunk(g.map(i => texts[i]).join('\n' + SEP + '\n'), tl, sl); const parts = val.split(SEP_RE); if (parts.length !== g.length) throw new HttpError('Batch formatting changed', -1); g.forEach((i, j) => { out[i] = parts[j].trim() || texts[i]; }); }
       stats.done += g.length; onProgress(stats);
     } catch (e) {
       if (e.code === 'abort') throw e;
-      if (g.length > 1) { const m = Math.ceil(g.length / 2); await run(g.slice(0, m), depth + 1); await run(g.slice(m), depth + 1); }
+      if (g.length > 1) { const m = Math.ceil(g.length / 2); await Promise.all([run(g.slice(0, m)), run(g.slice(m))]); }
       else { out[g[0]] = texts[g[0]]; stats.kept++; stats.done++; stats.lastError = e.message; onProgress(stats); if (stats.kept > Math.max(3, ids.length * 0.25)) throw e; }
     }
   }
-  // adaptive concurrency: start at 3 (native) / 2 (web); drop to 1 when the service pushes back
-  let conc = native() ? 3 : 2, next = 0, failures = 0;
-  const worker = async () => { while (next < chunks.length) { const my = chunks[next++]; const before = stats.kept; await run(my); if (stats.kept > before) { failures++; conc = 1; await sleep(1200); } await sleep(120 + Math.random() * 120); if (failures && conc === 1) { /* stay gentle */ } } };
-  const workers = Array.from({ length: Math.min(conc, chunks.length) }, () => worker()); await Promise.all(workers);
+  const conc = native() ? 4 : 3; let next = 0;
+  const worker = async () => { while (next < chunks.length) { const my = chunks[next++]; await run(my); } };
+  await Promise.all(Array.from({ length: Math.min(conc, chunks.length) }, () => worker()));
   out.stats = stats; return out;
 }
 export const translateStats = () => ({ cache: cache.size });

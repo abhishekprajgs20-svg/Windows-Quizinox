@@ -247,3 +247,10 @@ New sidebar item **📰 Current Affairs** (also in the mobile More menu, with a 
 - **Optional AI tests**: nothing is generated automatically. Press "✦ 5/10 questions" on an article, "Create today's test" on a day, or tick several articles → "Create test from selected". It uses the existing AI Question Generator and quiz engine (all question types, explanation styles, save to library).
 - Fix: the AI Question Generator now pre-fills its paste box when another screen (Current Affairs, Notes, Vault, Hub) sends it text.
 Limits: PIB can change its feed address or page layout (the feed address is editable in Settings; if the RSS feed fails, the app falls back to PIB's "all releases" page with approximate dates). A plain browser may block PIB (CORS); the Android and Windows apps fetch directly.
+
+
+## QUIZINOX 3.4.0
+- **Current Affairs reader** (all providers): provider tabs (PIB, The Hindu, Indian Express, any RSS/Telegram-bridge feed you add — each with its own colour and unread count), Qzio-style cards with thumbnails, a full in-app reader (hero image + the whole article; reads the page or the feed's full text), text size, next/previous, save, notes, optional AI summary/questions. **Newest first** for feeds that list old posts first (Telegram bridges). PIB: English-only filter (per provider), alternative feed addresses and a releases-page fallback. The Hindu feed address fixed. Browser-like headers + no-cache on Android and Windows.
+- **Phone layout fix**: cards and buttons no longer run off-screen (Current Affairs and the UPSC Hub).
+- **Translator**: the TXT/PDF Translator is your uploaded tool (same process/UI); inside the app its requests go through the native bridge (Android HTTP / Windows) with retries. Quiz translation uses the same fast method (big chunks, parallel) — 200 questions → Hindi in ≈3 s in the test.
+- **"Quizinox AI" everywhere**: no provider or model names in answers, status lines or errors. **Settings → AI → AI response log**: for each response, which AI, API key (label + last 4 chars), model, time, size and fallbacks. Kept 7 days, then deleted automatically.

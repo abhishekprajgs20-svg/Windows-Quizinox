@@ -9,7 +9,7 @@ export const mic = (btn, target, lang) => attachMic(btn, target, { AI: C.AI, toa
 export const when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 /** JSON from the AI through the existing engine (providers/keys/fallback). */
 export async function askJSON(prompt, o = {}) { const r = await ask(prompt, { json: true, system: SYSTEM_UPSC, maxTokens: 4000, ...o }); const j = C.AI.parseJsonLoose(r.text); return { j, r }; }
-export const modelTag = r => { try { return `${C.AI.providerName(r.provider)} · ${C.AI.modelLabel(r.provider, r.model)}`; } catch { return ''; } };
+export const modelTag = () => 'Quizinox AI';
 /** Read a user file: PDF → text, TXT/MD → text, image → compressed data URL. */
 export async function readAny(file, onProgress) {
   const n = file.name || 'file'; const lower = n.toLowerCase();

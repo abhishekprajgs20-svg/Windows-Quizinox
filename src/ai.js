@@ -451,7 +451,8 @@ async function aiCallCore(prompt, opts = {}) {
   if (!aiReady()) throw new AIError(aiSource() === 'login' ? 'Sign in to Puter and switch on at least one AI account in Settings → AI accounts.' : aiSource() === 'login-api' || aiSource() === 'api-login' ? 'Add an AI API key or sign in (Settings → AI accounts) first.' : mode === 'login' ? 'Sign in to Puter in Settings → AI, or switch to "API keys".' : 'Add an AI API key (or sign in) in Settings → AI.', 'nokey');
   const routes = buildRoutes(model);
   if (!routes.length) throw new AIError('No AI provider is enabled. Check Settings → AI.', 'nokey');
-  const st = { lastErr: null, sawLimit: false, minWait: Infinity, tried: 0 };
+  const st = { lastErr: null, sawLimit: false, minWait: Infinity, tried: 0, notes: [], t0: Date.now() };
+  const note = (k, m, why) => st.notes.push(`${k?.label || 'key'} · ${m || 'default'} → ${why}`);
   const o = { json, maxTokens, temperature, signal, system };
 
   const runRoute = async (route, allowWait) => {
@@ -466,12 +467,12 @@ async function aiCallCore(prompt, opts = {}) {
         if (avail.some(x => ['daily', 'minute', 'cooldown'].includes(x.a.reason))) st.sawLimit = true;
         const waits = avail.filter(x => x.a.reason === 'minute' || x.a.reason === 'cooldown').map(x => x.a.wait);
         const w = waits.length ? Math.min(...waits) : Infinity; st.minWait = Math.min(st.minWait, w);
-        if (allowWait && w <= MAX_WAIT_FOR_SLOT) { onStatus(`Staying inside the free limit — waiting ${Math.ceil(w / 1000)}s…`); await sleep(w, signal); continue; }
+        if (allowWait && w <= MAX_WAIT_FOR_SLOT) { onStatus(`Quizinox AI is busy — waiting ${Math.ceil(w / 1000)}s…`); await sleep(w, signal); continue; }
         return null;
       }
       const { k } = ready[0]; const slotModel = m || 'default';
       patchSlot(k.id, slotModel, s => { s.recent.push(Date.now()); s.count++; });
-      onStatus(`Asking ${P.name} · ${modelLabel(provider, m) || 'default model'}${cands.length > 1 ? ` · key "${k.label || 'key'}"` : ''}…`);
+      onStatus('Quizinox AI is thinking…');
       let r;
       try { r = await send(provider, k.key, m, prompt, o); }
       catch (e) {
@@ -488,26 +489,26 @@ async function aiCallCore(prompt, opts = {}) {
           st.lastErr = new AIError('Empty AI response', 'empty'); patchSlot(k.id, slotModel, s => { s.cooldownUntil = Date.now() + 4000; }); if (++overload >= 2) return null; continue;
         }
         if (provider !== 'puter' && provider !== 'web' && (k.status !== 'ok' || k.lastError)) updateKey(k.id, { status: 'ok', lastError: '', checkedAt: Date.now() });
-        return { text: r.text, model: m, provider, keyLabel: k.label, truncated: !!r.truncated };
+        return { text: r.text, model: m, provider, keyLabel: k.label, keyId: k.id, keyTail: provider === 'puter' || provider === 'web' ? '' : String(k.key || '').slice(-4), truncated: !!r.truncated };
       }
-      const msg = r.message || `${P.name} error ${r.status}`;
+      const msg = r.message || `error ${r.status}`;
       if (r.signedOut) { ctx.getSettings().puterLinked = false; ctx.saveSettings(); st.lastErr = new AIError(msg, 'invalid'); return null; }
       if (r.status === 429 || r.status === 402) {
         st.sawLimit = true; const daily = r.status === 402 || r.daily;
         patchSlot(k.id, slotModel, s => { if (daily) s.dayBlocked = pacificDay(); else s.cooldownUntil = Date.now() + Math.max(r.retryMs || 0, 20000); });
         if (provider !== 'puter') updateKey(k.id, { status: 'limited', lastError: daily ? `Daily/credit limit reached on ${m}` : `Rate-limited on ${m}` });
-        st.lastErr = new AIError(`${P.name} free limit reached.`, 'limit'); continue;
+        note(k, m, 'rate/daily limit'); st.lastErr = new AIError(`${QN} free limit reached.`, 'limit'); continue;
       }
       if (r.badKey || r.status === 401 || r.status === 403) {
         if (provider !== 'puter') updateKey(k.id, { status: 'invalid', lastError: (r.badKey ? 'API key not valid' : msg).slice(0, 160) });
-        st.lastErr = new AIError(`${P.name} key rejected: ${msg}`, 'invalid'); continue;
+        note(k, m, 'key rejected'); st.lastErr = new AIError(`${QN}: a saved key was rejected (${msg}).`, 'invalid'); continue;
       }
-      if (r.status === 404) { st.lastErr = new AIError(`Model "${m}" is not available on ${P.name}.`, 'model'); onStatus(`Model ${m} unavailable — trying another…`); return null; }
+      if (r.status === 404) { st.lastErr = new AIError('A model is not available on this route.', 'model'); onStatus('Quizinox AI is trying another route…'); note(k, m, 'model unavailable'); return null; }
       if (r.status >= 500) {
         overload++; patchSlot(k.id, slotModel, s => { s.cooldownUntil = Date.now() + 15000; });
-        st.lastErr = new AIError(`${P.name} is overloaded right now.`, 'overload'); if (overload >= 2) return null; continue;
+        note(k, m, 'overloaded'); st.lastErr = new AIError(`${QN} is overloaded right now.`, 'overload'); if (overload >= 2) return null; continue;
       }
-      st.lastErr = new AIError(`${P.name}: ${msg}`, 'bad'); return null; // other 4xx: try the next model / provider
+      note(k, m, 'error ' + r.status); st.lastErr = new AIError(`${QN}: ${msg}`, 'bad'); return null; // other 4xx: try the next model / provider
     }
     return null;
   };
@@ -521,12 +522,10 @@ async function aiCallCore(prompt, opts = {}) {
   };
   let result = await pass(false);
   if (!result && st.sawLimit && st.minWait <= MAX_WAIT_FOR_SLOT) result = await pass(true); // short per-minute limits: wait, then retry
-  if (result) {
-    if (result.provider !== routes[0]?.provider) onStatus(`Switched to ${providerName(result.provider)} ✓`);
-    return result;
-  }
-  if (st.sawLimit) throw new AIError('Every AI key/provider has hit its free limit for now. Wait a minute (daily limits reset the next day), or add another key / provider in Settings → AI.', 'limit');
-  throw st.lastErr || new AIError('AI request failed', 'error');
+  const sink = (ok, r, err) => { try { usageSink && usageSink({ at: Date.now(), ok, provider: r?.provider || '', providerName: r?.provider ? providerName(r.provider) : '', keyLabel: r?.keyLabel || '', keyTail: r?.keyTail || '', model: r?.model || '', modelLabel: r ? (modelLabel(r.provider, r.model) || r.model || '') : '', ms: Date.now() - st.t0, inChars: String(prompt).length, outChars: r ? String(r.text || '').length : 0, json: !!json, attempts: st.tried, notes: st.notes.slice(0, 8), error: err ? String(err.message || err).slice(0, 160) : '' }); } catch { /* logging must never break an AI call */ } };
+  if (result) { sink(true, result); return result; }
+  const fail = st.sawLimit ? new AIError('Every Quizinox AI route has hit its free limit for now. Wait a minute (daily limits reset the next day), or add another key / provider in Settings → AI.', 'limit') : (st.lastErr || new AIError('AI request failed', 'error'));
+  sink(false, null, fail); throw fail;
 }
 
 /** Test one key with a tiny request (uses 1 request of quota). */
@@ -607,7 +606,9 @@ export function loginModelOptions(id) {
 }
 
 /* v3.1 — every AI answer can be logged centrally (AI history in every section). The logger is set by the app. */
-let aiLogger = null;
+let aiLogger = null; let usageSink = null;
+export const setUsageSink = fn => { usageSink = fn; };
+const QN = 'Quizinox AI';
 export const setAiLogger = fn => { aiLogger = fn; };
 export async function aiCall(prompt, opts = {}) {
   const r = await aiCallCore(prompt, opts);

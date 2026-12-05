@@ -7,18 +7,44 @@ export const CATS = ['Polity and Governance', 'International Relations', 'Econom
 const RULES = { 'Polity and Governance': 'parliament supreme court high court constitution bill election commission governor president cabinet tribunal lok sabha rajya sabha', 'International Relations': 'bilateral summit treaty united nations un foreign minister ambassador brics quad g20 asean china pakistan russia', 'Economy': 'gdp inflation rbi repo budget gst fiscal trade tax rupee bank sebi export import growth', 'Environment': 'climate wildlife forest pollution tiger emission biodiversity wetland ramsar carbon national park species', 'Science and Technology': 'isro satellite space mission ai quantum vaccine genome research semiconductor drdo missile', 'Internal Security': 'terror militant naxal maoist border security bsf crpf cyber ncb insurgency', 'Social Issues': 'women children health education poverty tribal caste migration nutrition literacy', 'Government Schemes': 'yojana scheme mission pradhan mantri pm- launched scheme beneficiaries', 'Reports and Indices': 'index report ranking survey released ranks global hunger hdi', 'Art and Culture': 'heritage unesco temple festival monument dance folk archaeological', 'Agriculture': 'farmer crop msp kharif rabi irrigation fertiliser agriculture monsoon sowing', 'Geography': 'earthquake cyclone flood river glacier volcano landslide island' };
 export const GS = { 'Polity and Governance': 'GS II', 'International Relations': 'GS II', 'Economy': 'GS III', 'Environment': 'GS III', 'Science and Technology': 'GS III', 'Internal Security': 'GS III', 'Social Issues': 'GS I / II', 'Government Schemes': 'GS II', 'Reports and Indices': 'GS II / III', 'Art and Culture': 'GS I', 'Agriculture': 'GS III', 'Geography': 'GS I' };
 // Editable by the user. These are the publishers' public RSS feeds; publishers can change or remove feeds at any time.
-export const DEFAULT_SOURCES = [{ id: 'hindu', name: 'The Hindu — National', url: 'https://www.thehindu.com/news/national/feed/', on: true }, { id: 'ie', name: 'The Indian Express — India', url: 'https://indianexpress.com/section/india/feed/', on: true }, { id: 'pib', name: 'PIB — Press releases (RSS)', url: 'https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3', on: false }];
+export const DEFAULT_SOURCES = [{ id: 'hindu', name: 'The Hindu — National', url: 'https://www.thehindu.com/news/national/feeder/default.rss', on: true }, { id: 'ie', name: 'The Indian Express — India', url: 'https://indianexpress.com/section/india/feed/', on: true }, { id: 'pib', name: 'PIB — Press releases (RSS)', url: 'https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3', on: false }];
 export const A = () => sub('ca', { articles: [], state: {}, sources: null, updated: 0 });
-export const SRC = () => { const a = A(); if (!a.sources) a.sources = DEFAULT_SOURCES.map(s => ({ ...s })); return a.sources; };
+export const SRC = () => {
+  const a = A(); if (!a.sources) a.sources = DEFAULT_SOURCES.map(s => ({ ...s }));
+  for (const s of a.sources) { if (s.url === 'https://www.thehindu.com/news/national/feed/') s.url = 'https://www.thehindu.com/news/national/feeder/default.rss'; if (s.id === 'pib' && s.englishOnly === undefined) s.englishOnly = true; if (!s.id) s.id = hash(s.url); }
+  return a.sources;
+};
 export const ST = id => A().state[id] || (A().state[id] = {});
 const strip = h => { const d = document.createElement('div'); d.innerHTML = String(h || '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ''); return (d.textContent || '').replace(/\s+/g, ' ').trim(); };
 export const guessCat = t => { const s = t.toLowerCase(); let best = 'Polity and Governance', n = 0; for (const [c, kw] of Object.entries(RULES)) { const k = kw.split(' ').filter(w => s.includes(w)).length; if (k > n) { n = k; best = c; } } return n ? best : 'Social Issues'; };
 export const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return 'a' + (h >>> 0).toString(36); };
-export function parseFeed(xml, src) {
+/** Share of Devanagari letters in a text (0..1) — used to keep English-only feeds English. */
+export const devaFrac = t => { const L = String(t || '').match(/\p{L}/gu) || []; if (!L.length) return 0; return L.filter(c => /[\u0900-\u097F]/.test(c)).length / L.length; };
+/** HTML → plain text that keeps paragraph breaks. */
+const htmlToText = h => { try { const d = document.createElement('div'); d.innerHTML = String(h || '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, '').replace(/<\/(p|div|h\d|li|blockquote)>|<br\s*\/?>/gi, '$&\n\n'); return (d.textContent || '').replace(/[ \t\u00a0]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim(); } catch { return ''; } };
+const firstImg = html => { try { const d = document.createElement('div'); d.innerHTML = String(html || '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ''); const im = d.querySelector('img[src]'); const u = im?.getAttribute('src') || ''; return /^https?:\/\//i.test(u) ? u : ''; } catch { return ''; } };
+/**
+ * Parses RSS/Atom. Handles feeds that list the OLDEST item first (Telegram bridges etc.): all items are read, sorted by date, and the NEWEST are kept.
+ * Also picks up the thumbnail (media:content / media:thumbnail / enclosure / first <img>) and full text when the feed carries it (content:encoded).
+ */
+export function parseFeed(xml, src, { keep = 120 } = {}) {
   const doc = new DOMParser().parseFromString(xml, 'text/xml'); if (doc.querySelector('parsererror')) throw new Error('The response was not a valid RSS/Atom feed.');
-  const items = [...doc.querySelectorAll('item, entry')]; const t = (n, s) => n.querySelector(s)?.textContent?.trim() || '';
-  return items.slice(0, 60).map(n => { const link = t(n, 'link') || n.querySelector('link')?.getAttribute('href') || ''; const date = t(n, 'pubDate') || t(n, 'published') || t(n, 'updated') || t(n, 'dc\\:date'); const d = date ? new Date(date) : null; const head_ = strip(t(n, 'title')); const sum = strip(t(n, 'description') || t(n, 'summary') || t(n, 'content')); const cat = guessCat(head_ + ' ' + sum);
-    return { id: hash(link || head_), headline: head_, source: src.name, url: link, date: d && !isNaN(d) ? d.toISOString() : '', cat, summary: sum.slice(0, 600), gs: GS[cat], keywords: [], fetched: Date.now(), analysed: false }; }).filter(a => a.headline);
+  const nodes = [...doc.getElementsByTagName('item'), ...doc.getElementsByTagName('entry')].slice(0, 400); const now = Date.now();
+  const kid = (n, name) => [...n.children].find(c => c.nodeName.toLowerCase() === name);
+  const txt = (n, ...names) => { for (const nm of names) { const c = kid(n, nm); if (c && c.textContent?.trim()) return c.textContent.trim(); } return ''; };
+  let items = nodes.map((n, idx) => {
+    const lk = kid(n, 'link'); const link = (lk?.getAttribute('href') && !lk.textContent?.trim() ? lk.getAttribute('href') : lk?.textContent?.trim()) || txt(n, 'guid') || '';
+    const dateRaw = txt(n, 'pubdate', 'published', 'updated', 'dc:date'); const d = dateRaw ? new Date(dateRaw) : null; const valid = d && !isNaN(d);
+    const rawDesc = txt(n, 'description', 'summary', 'content'); const encoded = txt(n, 'content:encoded'); let title = strip(txt(n, 'title')); const sum = strip(rawDesc || encoded);
+    if (!title || /^(untitled|no title)$/i.test(title)) title = sum.slice(0, 110);
+    let image = ''; for (const c of n.getElementsByTagName('*')) { const nm = c.nodeName.toLowerCase(); if ((nm === 'media:content' || nm === 'media:thumbnail' || nm === 'enclosure' || nm === 'image') && !image) { const u = c.getAttribute('url') || c.getAttribute('href') || ''; const ty = (c.getAttribute('type') || '') + (c.getAttribute('medium') || ''); if (u && (nm !== 'enclosure' || /image/i.test(ty) || /\.(jpe?g|png|webp|gif)(\?|$)/i.test(u)) && (nm !== 'media:content' || !/video|audio/i.test(ty))) image = u; } }
+    if (!image) image = firstImg(encoded) || firstImg(rawDesc);
+    const fullText = encoded ? htmlToText(encoded) : '';
+    const cat = guessCat(title + ' ' + sum);
+    return { id: hash((link || title) + '|' + src.id), headline: title, source: src.name, sourceId: src.id, url: link.startsWith('http') ? link : '', date: valid ? d.toISOString() : new Date(now - idx * 60000).toISOString(), dateApprox: !valid, cat, summary: sum.slice(0, 700), gs: GS[cat], keywords: [], fetched: now, analysed: false, image: /^https?:\/\//i.test(image) ? image : '', full: fullText.length > 700 ? fullText.slice(0, 40000) : '' };
+  }).filter(a => a.headline);
+  items.sort((x, y) => y.date.localeCompare(x.date));
+  return items.slice(0, keep);
 }
 let F = { q: '', cat: '', gs: '', month: '', year: '', date: '', rel: '', flag: '' }, openId = null, busy = false;
 export function page(ctx) {
@@ -60,7 +86,7 @@ function wire() {
 async function fetchAll() {
   if (busy) return; busy = true; const b = $('#caFetch'); if (b) b.textContent = 'Fetching…'; const a = A(); const on = SRC().filter(s => s.on); let added = 0; const errs = [];
   if (!on.length) { busy = false; toast('Enable at least one source under ⚙ Sources'); return page(C); }
-  for (const s of on) { try { const xml = await fetchText(s.url); const items = parseFeed(xml, s); const have = new Set(a.articles.map(x => x.id)); for (const it of items) if (!have.has(it.id)) { a.articles.push(it); added++; } } catch (e) { errs.push(`${s.name}: ${e.message}`); } }
+  for (const s of on) { try { const xml = await fetchText(s.url); const items = parseFeed(xml, s); const have = new Set(a.articles.map(x => x.id)); const haveU = new Set(a.articles.map(x => x.url).filter(Boolean)); for (const it of items) if (!have.has(it.id) && !(it.url && haveU.has(it.url))) { a.articles.push(it); added++; } } catch (e) { errs.push(`${s.name}: ${e.message}`); } }
   if (added || !errs.length) a.updated = Date.now();
   if (a.articles.length > 1500) { a.articles.sort((x, y) => (y.date || '').localeCompare(x.date || '')); const keep = a.articles.filter((x, i) => i < 1500 || a.state[x.id]?.bm || a.state[x.id]?.note || a.state[x.id]?.rev); a.articles = keep; }
   busy = false; persist(); page(C); toast(added ? `${added} new articles saved ✓` : errs.length ? 'Could not fetch — ' + errs[0] : 'Already up to date');
