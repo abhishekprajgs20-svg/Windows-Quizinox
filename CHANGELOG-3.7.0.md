@@ -1,0 +1,9 @@
+# 3.7.0
+New tabs (sidebar, Content Studio section): Map Practice, Mains Answer Writing, Quick Reference, OCR · Photo to Text.
+Top bar: 🔎 Search everything (Ctrl+K) and 🎧 Listen mode.
+- Maps (src/studio/maps.js): India + World SVG maps (svg-maps, CC BY 4.0), zoom/pan/pinch, Explore (+ own notes per region), "Find it", "What is this?" (4 options, nearest-neighbour distractors), weak-spot practice, progress colours, quiz history, own places (drop pins, groups, notes, quiz on them, export/import).
+- Mains (src/studio/mains.js, qparse.js): own question bank, import a whole test PDF/image/text (scanned PDFs via OCR) → questions found automatically → review/edit/merge/delete before saving; timed writing screen, word counter, checklist, dictation, key-point coverage, self score, optional AI evaluation, history; edit/delete/move questions and sets.
+- Reference (src/studio/refs.js, refdata.js): ~240 built-in entries across all GS subjects + own entries; scan your quizzes for Articles/Amendments/Schedules/Acts/cases and add them; "appears in N quiz questions"; import from Wikipedia, a web link, or saved Current Affairs; flashcards/notes.
+- OCR (src/studio/ocr.js, ocr-engine.js): offline Tesseract (English, Hindi, both) in a Web Worker; camera/gallery/PDF/paste/drag-drop; document/photo clean-up (adaptive threshold), rotate, crop, multi-page; confidence; tidy; send to Notes/Flashcards/Quiz/Mains/Reference. Engine + language data bundled in public/ocr (~16 MB).
+- Listen mode (src/listen.js): 🔊 on quiz questions (+options), explanations, articles, notes, reference, mains, OCR; optional auto-read; speed/voice; pause/stop pill. Switch on/off with 🎧.
+- Search everything (src/palette.js): tabs, quizzes, notes, articles, reference, flashcards, mains questions, map places. The existing Question search is untouched.

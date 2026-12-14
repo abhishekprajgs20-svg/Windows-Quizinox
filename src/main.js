@@ -43,7 +43,7 @@ function explanationLines(value) {
 }
 const L = i => String.fromCharCode(65 + i);
 const STORE = 'quizinox_local_v1', PLAY_STORE = 'quizinox_play_v1';
-const APP_VERSION = '3.5.0';
+const APP_VERSION = '3.7.0';
 const defaultState = () => ({ quizzes: [], attempts: [], notebook: { items: {} }, notebookSeeded: false, achSeen: [], analyser: [], shuffleHistory: {}, bookmarks: {}, revision: {}, revStats: { mastered: 0 }, aiAnalysis: null, aiLog: {}, settings: { name: 'Learner', geminiKey: '', aiKeys: [], aiModel: AI.FALLBACK_CHAIN[0], aiModels: {}, aiPrimary: 'gemini', aiMode: 'auto', aiOrder: AI.DEFAULT_ORDER.slice(), aiDisabled: {}, aiCross: true, aiGuard: true, puterLinked: false, puterModel: '', customBaseUrl: '', aiModelLists: {}, aiAutoFallback: true, analystDaily: 5, tutorLang: 'English', langMode: 'single', langs: ['original'], aiSource: 'default', aiLogin: { enabled: {}, models: {}, order: [], modelList: [] }, aiWeb: { site: 'chatgpt', customUrl: '' } }, activeTab: 'home' });
 let db = load();
 let currentQuiz = null, play = null, toastTimer = null, lastResult = null;
@@ -139,7 +139,7 @@ document.querySelector('#app').innerHTML = `
     <div class="sidebottom"><div class="offline-pill"><i></i> Works offline</div><small>All quiz data stays on this device. AI tools use the internet only when you start them.</small><div class="version">QUIZINOX · v${APP_VERSION}</div></div>
   </aside>
   <main class="main">
-    <header class="topbar"><button class="mobile-brand" data-tab="home"><img src="${iconUrl}" alt=""/> <b>QUIZINOX</b></button><button class="iconbtn back-btn" id="backBtn" title="Back (Alt+←)" aria-label="Back" hidden>‹</button><div class="crumb" id="crumb">Your learning space</div><div class="top-actions"><span class="online-state" id="netState"><i></i> OFFLINE</span><button class="iconbtn" id="quickImport" title="Import">⇧</button><button class="avatar small" data-tab="settings">⚙</button></div></header>
+    <header class="topbar"><button class="mobile-brand" data-tab="home"><img src="${iconUrl}" alt=""/> <b>QUIZINOX</b></button><button class="iconbtn back-btn" id="backBtn" title="Back (Alt+←)" aria-label="Back" hidden>‹</button><div class="crumb" id="crumb">Your learning space</div><div class="top-actions"><span class="online-state" id="netState"><i></i> OFFLINE</span><button class="iconbtn" id="cmdK" title="Search everything (Ctrl+K)" aria-label="Search everything">🔎</button><button class="iconbtn" id="listenBtn" title="Listen mode — read aloud" aria-label="Listen mode">🎧</button><button class="iconbtn" id="quickImport" title="Import">⇧</button><button class="avatar small" data-tab="settings">⚙</button></div></header>
     <section class="content" id="view"></section>
   </main>
 </div>
@@ -1742,6 +1742,12 @@ window.addEventListener('keydown', e => { if (e.altKey && e.key === 'ArrowLeft' 
 navStack.push({ tab: db.activeTab || 'home', key: 'tab:' + (db.activeTab || 'home'), fn: null }); updateBackBtn();
 window.addEventListener('beforeunload', () => savePlay());
 document.addEventListener('visibilitychange', () => { if (!play) return; if (document.hidden) { savePlay(); play.away = true; } else { play.away = false; play.qEnter = Date.now(); } });
+
+/* v3.7 — Search everything (Ctrl+K), Listen mode */
+$('#cmdK').addEventListener('click', () => import('./palette.js').then(m => m.open(upscCtx())));
+$('#listenBtn').addEventListener('click', () => import('./listen.js').then(m => m.menu(upscCtx())));
+document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); import('./palette.js').then(m => m.open(upscCtx())); } });
+if (db.settings?.listen?.on) import('./listen.js').then(m => m.init(upscCtx()));
 
 render(); updateCounts();
 initCaAuto(() => upscCtx(), () => db, toast);

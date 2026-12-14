@@ -50,11 +50,46 @@ jobs:
           python3 -m pip install --quiet Pillow
           python3 scripts/generate_android_icons.py
 
+      - name: Cache Gradle downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('package.json', 'package-lock.json') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      # Maven Central (repo.maven.apache.org) sometimes answers HTTP 429 "Too Many Requests" to GitHub's shared servers.
+      # This init script points Gradle at Google's official Maven Central mirror instead, so that build never depends on that limit.
+      - name: Use Maven Central mirror (avoids HTTP 429)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'EOF'
+          def MIRROR = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def swap = { repos ->
+            repos.configureEach { repo ->
+              if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith('https://repo.maven.apache.org/maven2')) { repo.url = MIRROR }
+            }
+          }
+          gradle.beforeSettings { s -> swap(s.pluginManagement.repositories) }
+          gradle.settingsEvaluated { s -> swap(s.dependencyResolutionManagement.repositories) }
+          gradle.allprojects { p -> swap(p.buildscript.repositories); swap(p.repositories) }
+          EOF
+          sed -i 's/^          //' ~/.gradle/init.d/mirror.gradle
+          cat ~/.gradle/init.d/mirror.gradle
+
       - name: Build debug APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          # up to 3 attempts; the last one uses Maven Central directly in case the mirror is the problem
+          for i in 1 2 3; do
+            if [ "$i" = "3" ]; then rm -f ~/.gradle/init.d/mirror.gradle; fi
+            if ./gradlew assembleDebug --no-daemon; then exit 0; fi
+            echo "Attempt $i failed - waiting before retry..."; sleep $((i*45))
+          done
+          exit 1
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

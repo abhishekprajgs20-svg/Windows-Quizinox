@@ -4,6 +4,12 @@ export const pages = {
   teach: c => import('./teach.js').then(m => m.page(c)),
   roadmap: c => import('./roadmap.js').then(m => m.page(c)),
   debate: c => import('./debate.js').then(m => m.page(c)),
+  ytsearch: c => import('./yt.js').then(m => m.searchPage(c)),
+  ytshorts: c => import('./yt.js').then(m => m.shortsPage(c)),
+  maps: c => import('./maps.js').then(m => m.page(c)),
+  mains: c => import('./mains.js').then(m => m.page(c)),
+  refs: c => import('./refs.js').then(m => m.page(c)),
+  ocr: c => import('./ocr.js').then(m => m.page(c)),
   currentaffairs: c => import('./pib.js').then(m => m.page(c)),
   studio: c => import('./content.js').then(m => m.page(c)),
 };

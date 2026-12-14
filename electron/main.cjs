@@ -72,13 +72,15 @@ ipcMain.handle('quizinox:fetch-text', async (_e, url) => {
 app.on('select-client-certificate', (event, _wc, _url, _list, callback) => { event.preventDefault(); callback(); });
 
 app.whenReady().then(() => {
-  // Voice input: allow the microphone (and nothing else) for the app window.
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) => cb(permission === 'media' && (!details || !details.mediaTypes || details.mediaTypes.every(t => t === 'audio'))));
+  // Voice input and the OCR webcam button: allow microphone / camera (and nothing else) for the app window.
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) => cb(permission === 'media' && (!details || !details.mediaTypes || details.mediaTypes.every(t => t === 'audio' || t === 'video'))));
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === 'media');
   // Keep generated exports easy to find on Windows.
   session.defaultSession.on('will-download', (_event, item) => {
     item.setSavePath(uniqueDownloadPath(item.getFilename()));
   });
+  // YouTube's embedded player needs to know the page's origin; the desktop app loads from a file, so give those requests a referrer.
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['https://www.youtube.com/*', 'https://www.youtube-nocookie.com/*'] }, (details, cb) => { details.requestHeaders.Referer = 'https://quizinox.app/'; cb({ requestHeaders: details.requestHeaders }); });
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });

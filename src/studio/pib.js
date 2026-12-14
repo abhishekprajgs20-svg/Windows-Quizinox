@@ -126,3 +126,6 @@ export function sources(ctx, onDone) {
     $('#sAuto', el).onchange = e => { c.auto = e.target.checked; save(); }; $('#sDone', el).onclick = () => { close(); (onDone || (() => page(C)))(); };
   }; open();
 }
+
+/** Opens one article in the reader (used by Ctrl+K search). */
+export function openArticle(id, ctx) { reading = id; if (ctx?.setTab) ctx.setTab('currentaffairs'); }
