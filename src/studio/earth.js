@@ -10,7 +10,7 @@ const BASES = {
   sat: { name: '🛰 Satellite', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', max: 18, att: 'Imagery © Esri, Maxar, Earthstar Geographics' },
   topo: { name: '⛰ Terrain', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', max: 18, att: 'Map © Esri', labels: true },
   osm: { name: '🗺 Streets', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', max: 19, att: '© OpenStreetMap contributors', labels: true },
-  light: { name: '◻ Plain (no names)', url: 'https://{s}.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}{r}.png', max: 19, att: '© OpenStreetMap © CARTO', sub: 'abcd' }
+  gray: { name: '◻ Plain (no names)', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', max: 16, att: 'Map © Esri' }
 };
 const LABELS = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}';
 const SETS = () => ({ mine: { name: 'My places', list: D().places }, india: { name: 'India — state capitals', list: INDIA_CAPITALS }, world: { name: 'World capitals', list: WORLD_CAPITALS } });
@@ -26,12 +26,12 @@ export async function page(ctx) {
   ui(head('MAP PRACTICE · EARTH', 'Earth map — explore, save places, practise', 'Real satellite imagery you can zoom to street level. Save your own places with notes, search anywhere, and quiz yourself. Each place can be opened in Google Earth or Google Maps.', '<div class="u-tabs" style="margin:0"><button class="on">🌍 Earth (online)</button><button id="eOut">🗺 Outline maps (offline)</button></div>') +
    `<div id="eMode" class="u-tabs"></div><div class="mp-wrap"><div class="mp-stage" style="touch-action:auto;cursor:auto"><div id="eMap" style="width:100%;height:100%"></div><div id="eOff" class="earth-off" hidden>No internet — map pictures cannot load. The <b>Outline maps</b> tab works offline.</div></div><div id="eSide" class="mp-side"></div></div><div class="u-sub" style="margin-top:6px">Imagery © Esri and partners · streets © OpenStreetMap contributors. Boundaries and names on imagery are illustrative.</div>`);
   $('#eOut').onclick = async () => { const m = await import('./maps.js'); m.page(C); };
-  map = L.map('eMap', { zoomControl: true, worldCopyJump: true, minZoom: 2, maxZoom: 18, zoomSnap: 0.5 }).setView([22, 79], 4); pinL = L.layerGroup().addTo(map); quizL = L.layerGroup().addTo(map);
+  map = L.map('eMap', { attributionControl: false, zoomControl: true, worldCopyJump: true, minZoom: 2, maxZoom: 18, zoomSnap: 0.5 }).setView([22, 79], 4); L.control.attribution({ prefix: false }).addTo(map); pinL = L.layerGroup().addTo(map); quizL = L.layerGroup().addTo(map);
   setBase(d.base); map.on('click', onClick); window.addEventListener('offline', () => { $('#eOff') && ($('#eOff').hidden = false); }); if (navigator.onLine === false) $('#eOff').hidden = false;
   setTimeout(() => map.invalidateSize(), 120); drawMode(); drawPins(); drawSide();
 }
 function setBase(k) {
-  const d = D(), b = BASES[k] || BASES.sat; d.base = k; save(); if (baseL) map.removeLayer(baseL); if (labL) { map.removeLayer(labL); labL = null; }
+  const d = D(); if (!BASES[k]) k = 'sat'; const b = BASES[k]; d.base = k; save(); if (baseL) map.removeLayer(baseL); if (labL) { map.removeLayer(labL); labL = null; }
   baseL = L.tileLayer(b.url, { maxZoom: b.max, attribution: b.att, ...(b.sub ? { subdomains: b.sub } : {}) }).addTo(map); baseL.on('tileerror', () => { if (navigator.onLine === false && $('#eOff')) $('#eOff').hidden = false; });
   if (k === 'sat' && d.labels && !st.q) labL = L.tileLayer(LABELS, { maxZoom: 18, opacity: 0.9 }).addTo(map);
 }
