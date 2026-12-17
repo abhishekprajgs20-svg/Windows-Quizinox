@@ -4,10 +4,13 @@ import { saveFile, shareFile, onBackButton, isNative } from './native.js';
 import * as AI from './ai.js';
 import * as Store from './storage.js';
 import { translateTexts, gtRaw } from './translate.js';
+import { installToolBridge } from './toolbridge.js';
+import { ensureLive } from './liveqt.js';
 import { renderStem, renderOpt, hasOptFigs, generateNonVerbal, NV_KINDS, NV_ALL } from './figures.js';
 import { EXPL_TYPES, explRule, explPer, VERBAL_TYPES, RESPONSE_MODES, LENGTHS } from './ai-modes.js';
 import { initAssist, openAssist, answerPrompt, SYSTEM_PROMPT, recentFor, clearLog, showAnswer } from './ai-assist.js';
-window.__qxGT = (q, sl, tl) => gtRaw(q, sl, tl); // used by the TXT/PDF translator tool (iframe)
+window.__qxGT = (q, sl, tl) => gtRaw(q, sl, tl);
+installToolBridge({ toast: (m) => toast(m) }); // v3.8: postMessage bridge for the TXT/PDF translator tool (translate, PDF read, save)
 import { initCaAuto } from './ca-auto.js';
 import { STUDIO_NAV, STUDIO_TABS, STUDIO_LABELS } from './studio/lite.js';
 import { UPSC_NAV, UPSC_TABS, UPSC_LABELS, mergeUpsc, upscHomeHtml } from './upsc/lite.js';
@@ -43,7 +46,7 @@ function explanationLines(value) {
 }
 const L = i => String.fromCharCode(65 + i);
 const STORE = 'quizinox_local_v1', PLAY_STORE = 'quizinox_play_v1';
-const APP_VERSION = '3.7.0';
+const APP_VERSION = '3.8.0';
 const defaultState = () => ({ quizzes: [], attempts: [], notebook: { items: {} }, notebookSeeded: false, achSeen: [], analyser: [], shuffleHistory: {}, bookmarks: {}, revision: {}, revStats: { mastered: 0 }, aiAnalysis: null, aiLog: {}, settings: { name: 'Learner', geminiKey: '', aiKeys: [], aiModel: AI.FALLBACK_CHAIN[0], aiModels: {}, aiPrimary: 'gemini', aiMode: 'auto', aiOrder: AI.DEFAULT_ORDER.slice(), aiDisabled: {}, aiCross: true, aiGuard: true, puterLinked: false, puterModel: '', customBaseUrl: '', aiModelLists: {}, aiAutoFallback: true, analystDaily: 5, tutorLang: 'English', langMode: 'single', langs: ['original'], aiSource: 'default', aiLogin: { enabled: {}, models: {}, order: [], modelList: [] }, aiWeb: { site: 'chatgpt', customUrl: '' } }, activeTab: 'home' });
 let db = load();
 let currentQuiz = null, play = null, toastTimer = null, lastResult = null;
@@ -349,12 +352,14 @@ function initialLangs(q) {
   if (missing.length && want[0] !== 'original') setTimeout(() => toast(`${missing.map(languageLabel).join(', ')} not translated for this quiz yet — tap 🌐 to translate`, 4200), 400);
   return langs.length ? langs : ['original'];
 }
-function startQuiz(id, mode = 'exam', shuffleKind = 'none', quizObj = null) {
+function startQuiz(id, mode = 'exam', shuffleKind = 'none', quizObj = null, timerCfg) {
   const q = quizObj || db.quizzes.find(x => x.id === id); if (!q || !q.questions.length) return toast('This quiz has no questions');
+  if (timerCfg === undefined && mode !== 'omr' && !q.sections?.length && !q.isRevision) { askTimer(q, mode).then(cfg => { if (cfg !== 'cancel') startQuiz(id, mode, shuffleKind, quizObj, cfg); }); return; }
   const qs = q.isRevision ? shuffle(q.questions.map(x => ({ ...x, options: x.options.map((t, i) => ({ text: t, original: i })) }))) : buildAttemptOrder(q, shuffleKind);
   const langs = initialLangs(q);
   play = { quiz: q, mode, shuffleKind, questions: qs, index: 0, answers: {}, marked: {}, visited: { 0: true }, timeLeft: {}, qTime: {}, qEnter: Date.now(), lastAnswered: null, langs, langMode: langs.length > 1 ? (db.settings.langMode || 'single') : 'single', started: Date.now(), interval: null, finished: false, paletteOpen: false };
-  setupClock(play); enterPlayer();
+  if (db.settings.live?.on && db.settings.live.codes?.length) { play.live = { ...db.settings.live, once: null }; applyLive(play); }
+  setupClock(play); applyTimer(play, timerCfg); enterPlayer();
 }
 function resumeQuiz() {
   try {
@@ -369,6 +374,7 @@ const answeredCount = p => Object.keys(p.answers).filter(k => p.answers[k] != nu
 function qState(p, i) { const a = p.answers[i] != null, m = !!p.marked[i]; if (p.mode === 'practice' && a) return p.answers[i] === p.questions[i].correct ? 'right' : 'wrongq'; if (a && m) return 'ans-marked'; if (m) return 'marked'; if (a) return 'answered'; if (p.visited[i]) return 'skipped'; return 'fresh'; }
 const tMapCache = new WeakMap();
 function translationOf(quiz, qid, code) {
+  const live = quiz?._live?.[code]?.[qid]; if (live) return live;
   const arr = quiz?.translations?.[code]; if (!Array.isArray(arr)) return null;
   let m = tMapCache.get(arr); if (!m) { m = new Map(arr.map((x, i) => [x?.id || quiz.questions[i]?.id, x])); tMapCache.set(arr, m); }
   return m.get(qid) || null;
@@ -390,7 +396,7 @@ function renderPlayer() {
   p.visited[p.index] = true; if (!p.qEnter) p.qEnter = Date.now();
   const sel = p.answers[p.index]; const answered = sel != null; const locked = p.mode === 'practice' && answered;
   const isRight = answered && sel === q.correct;
-  const timer = p.quiz.settings.timer || 0; if (timer && p.timeLeft[p.index] == null) p.timeLeft[p.index] = timer;
+  const timer = p.perq != null ? p.perq : (p.quiz.settings.timer || 0); if (timer && p.timeLeft[p.index] == null) p.timeLeft[p.index] = timer;
   const done = answeredCount(p), total = p.questions.length, [lo, hi] = secRange(p), last = p.index === hi - 1, moreSec = !!p.sections && p.secTiming === 'section' && p.secIdx < p.sections.length - 1;
   const langs = activeLangs(p), multi = langs.length > 1, views = langs.map(c => ({ c, v: qView(p.quiz, q, c) }));
   const tag = c => multi ? `<span class="ml-tag">${esc(langShort(c))}</span>` : '';
@@ -402,7 +408,7 @@ function renderPlayer() {
   const feedback = locked ? `<div class="instant-feedback ${isRight ? 'is-correct' : 'is-wrong'}"><b>${isRight ? '✓ Correct answer' : '✕ Not quite — learn from it'}</b><div>Correct answer: <strong>${L(rightIdx)}. ${esc(views[0].v.opt(q.correct) || 'Not specified')}</strong></div>${explHtml}<div class="feedback-actions"><button class="secondary" id="askAiNow">✦ Ask AI tutor</button>${!isRight && !bm ? '<button class="textbtn" id="bmNow">⚐ Save as difficult</button>' : ''}</div></div>` : '';
   const slide = p.slideDir ? (p.slideDir > 0 ? 'slide-left' : 'slide-right') : ''; p.slideDir = 0;
   const unanswered = p.questions.findIndex((_, i) => i > p.index && i < hi && p.answers[i] == null);
-  view.innerHTML = `<div class="player-wrap"><div class="player-top"><button class="secondary" id="quitPlay">← Exit</button><span class="tag">${p.quiz.isRevision ? 'REVISION' : p.mode === 'exam' ? 'EXAM MODE' : 'PRACTICE MODE'}</span>${headBits(p)}<div class="player-top-actions"><button class="secondary" id="playerTranslate" title="Language (L)">🌐 ${esc(langs.map(c => c === 'original' ? 'Original' : languageLabel(c)).join(' + '))}</button>${(p.langs || []).length > 1 ? `<button class="secondary" id="langToggle" title="Switch single / bilingual">${multi ? '1 language' : 'Bilingual'}</button>` : ''}<button class="secondary kbd-btn" id="kbdHelp" title="Keyboard shortcuts (?)">⌨</button><button class="secondary palette-toggle" id="paletteToggle">☷ ${p.index + 1}/${total}</button></div></div>
+  view.innerHTML = `<div class="player-wrap"><div class="player-top"><button class="secondary" id="quitPlay">← Exit</button><span class="tag">${p.quiz.isRevision ? 'REVISION' : p.mode === 'exam' ? 'EXAM MODE' : 'PRACTICE MODE'}</span>${headBits(p)}<div class="player-top-actions"><button class="secondary" id="liveTr" title="Translate only this question (and the next ones as you go)">🈯 ${p.live?.on ? 'Auto-translate' : 'This question'}</button><button class="secondary" id="playerTranslate" title="Language (L)">🌐 ${esc(langs.map(c => c === 'original' ? 'Original' : languageLabel(c)).join(' + '))}</button>${(p.langs || []).length > 1 ? `<button class="secondary" id="langToggle" title="Switch single / bilingual">${multi ? '1 language' : 'Bilingual'}</button>` : ''}<button class="secondary kbd-btn" id="kbdHelp" title="Keyboard shortcuts (?)">⌨</button><button class="secondary palette-toggle" id="paletteToggle">☷ ${p.index + 1}/${total}</button></div></div>
   <div class="progress"><i style="width:${Math.round(done / total * 100)}%"></i></div>
   <div class="player-grid ${p.paletteOpen ? 'palette-open' : ''}">
    <div class="player-card ${slide}"><div class="question-meta"><span>QUESTION ${String(p.index + 1).padStart(2, '0')} OF ${total}${q.topic ? ` · ${esc(q.topic)}` : ''}</span><span class="timer ${timer && p.timeLeft[p.index] <= 5 ? 'timer-low' : ''}" id="timerDisplay">${timer ? `◷ ${p.timeLeft[p.index]}s` : esc(q.subject || p.quiz.subject || 'General')}</span></div><h1 class="${multi ? 'multi' : ''}">${qHtml}</h1><div class="answer-list">${q.options.map((o, i) => `<button class="answer ${sel === o.original ? 'chosen' : ''} ${locked ? (o.original === q.correct ? 'answer-correct' : o.original === sel ? 'answer-wrong' : '') : ''}" data-answer="${o.original}" ${locked ? 'disabled' : ''}><span class="letter">${L(i)}</span>${optHtml(o)}<span class="radio"></span></button>`).join('')}</div>${feedback}
@@ -416,7 +422,7 @@ function renderPlayer() {
     <button class="primary full" id="submitSide">Submit quiz</button></aside>
   </div>
   <div class="player-hint"><span class="touch-only">Swipe ← → on the question to move.</span><span class="desk-only">Keys: ← → move · 1-4 / A-D answer · M mark · F bookmark · G jump · ? help.</span> ${p.mode === 'exam' ? 'Answers are revealed after you submit.' : 'Choose an option to reveal the answer.'}</div></div>`;
-  $('#playerTranslate').onclick = openPlayerLanguagePicker;
+  $('#clockPause')?.addEventListener('click', pauseClock); $('#clockDisplay')?.addEventListener('click', e => e.currentTarget.classList.toggle('clock-hide')); $('#playerTranslate').onclick = openPlayerLanguagePicker; $('#liveTr').onclick = openLiveTranslate;
   $('#langToggle')?.addEventListener('click', () => { p.langMode = p.langMode === 'multi' ? 'single' : 'multi'; db.settings.langMode = p.langMode; save(); savePlay(); renderPlayer(); });
   $('#kbdHelp').onclick = showShortcuts;
   $('#quitPlay').onclick = () => exitPlayerPrompt();
@@ -450,6 +456,7 @@ function renderPlayer() {
   } else if (timer && !locked && p.timeLeft[p.index] <= 0) {
     $$('.answer').forEach(b => b.disabled = true); const t = $('#timerDisplay'); if (t) t.textContent = '◷ Time up';
   }
+  liveEnsure(p);
 }
 function selectAnswer(orig) { const p = play; if (!p) return; p.answers[p.index] = orig; p.lastAnswered = p.index; savePlay(); renderPlayer(); }
 function clearAnswer() { const p = play; if (!p || p.answers[p.index] == null || (p.mode === 'practice')) return; delete p.answers[p.index]; savePlay(); renderPlayer(); }
@@ -504,7 +511,7 @@ function renderResult(a, filter = 'all') {
   <div class="panel artifact-panel" ${a.isRevision ? 'hidden' : ''}><div class="panel-head"><div><h3>🌐 Language & study exports</h3><p>Choose a language, then download or share each generated file directly.</p></div></div><div class="form-grid"><label>Export language<select id="artifactLang"><option value="original">Original</option></select></label><label>Translate into<select id="artifactTarget"></select></label></div><div class="dialog-actions"><button class="secondary" id="artifactTranslate">🌐 Translate / prepare language</button></div><div class="artifact-grid"><div class="artifact-item"><b>🎮 Playable HTML Quiz</b><div><button class="primary" id="downloadQuizHtml">⬇ Download HTML</button><button class="secondary" id="shareQuizHtml">↗ Share</button></div></div><div class="artifact-item"><b>📄 Test PDF</b><div><button class="primary" id="downloadTestPdf">⬇ Download PDF</button><button class="secondary" id="shareTestPdf">↗ Share</button></div></div><div class="artifact-item"><b>✅ Solution PDF</b><div><button class="primary" id="downloadSolPdf">⬇ Download PDF</button><button class="secondary" id="shareSolPdf">↗ Share</button></div></div><div class="artifact-item"><b>📚 Test + Solution PDF</b><div><button class="primary" id="downloadMergedPdf">⬇ Download PDF</button><button class="secondary" id="shareMergedPdf">↗ Share</button></div></div><div class="artifact-item"><b>📝 Notes HTML</b><div><button class="primary" id="downloadNotesHtml">⬇ Download HTML</button><button class="secondary" id="shareNotesHtml">↗ Share</button></div></div><div class="artifact-item"><b>📘 Notes PDF</b><div><button class="primary" id="downloadNotesPdf">⬇ Download PDF</button><button class="secondary" id="shareNotesPdf">↗ Share</button></div></div></div><p class="muted" id="artifactStatus">Files are saved to Downloads on web, or shared through Android's share sheet.</p><div class="dialog-actions"><button class="secondary" id="openTestMaker">Open supplied Test Series Maker</button><button class="secondary" id="openNotesMaker">Open supplied Notes Maker</button><button class="secondary" id="openQuizMaker">Open supplied Quiz Maker</button><button class="secondary" id="openTranslatorTool">Open supplied Translator</button></div></div>
   <div class="panel"><div class="panel-head"><div><h3>Answer review</h3><p>Review every response and explanation.</p></div><button class="secondary" id="resultPdf">⇩ PDF report</button></div>
   <div class="chips">${[['all', 'All', a.total], ['correct', 'Correct', a.correct], ['wrong', 'Wrong', a.wrong], ['blank', 'Unanswered', a.blank]].map(([k, l, n]) => `<button class="chip ${filter === k ? 'active' : ''}" data-filter="${k}">${l} · ${n}</button>`).join('')}</div>
-  ${rows.length ? rows.map(({ d, i }) => `<div class="review-row"><div class="review-number">${i + 1}</div><div class="review-content"><b>${escMl(d.question)}</b>${figStem(d)}<div class="review-status ${d.status}">${d.status.toUpperCase()} · ${d.selected == null ? 'Not answered' : `Your answer: ${L(idxOf(d, d.selected))}`} · Correct: ${L(idxOf(d, d.correct))}${d.timeSec ? ` · ⏱ ${d.timeSec}s` : ''}${d.topic ? ` · ${esc(d.topic)}` : ''}</div><div class="review-options">${d.options.map((o, j) => `<div class="${o.original === d.correct ? 'review-correct' : o.original === d.selected ? 'review-wrong' : ''}">${L(j)}. ${figOpt(d, o.original)}${esc(o.text)} ${o.original === d.correct ? '✓' : o.original === d.selected ? '✕' : ''}</div>`).join('')}</div>${d.explanation ? `<p class="explanation-text">${esc(explanationLines(d.explanation))}</p>` : ''}<div class="review-actions"><button class="textbtn ${isBookmarkedText(d.question) ? 'bm-on' : ''}" data-rbm="${i}">${isBookmarkedText(d.question) ? '⚑ Saved as difficult' : '⚐ Save as difficult'}</button><button class="textbtn" data-rai="${i}">✦ Ask AI</button></div></div></div>`).join('') : '<div class="empty-mini"><b>Nothing here</b></div>'}</div>
+  ${rows.length ? rows.map(({ d, i }) => `<div class="review-row ${d.status}"><div class="review-number">${i + 1}</div><div class="review-content"><b>${escMl(d.question)}</b>${figStem(d)}<div class="review-status ${d.status}">${d.status.toUpperCase()} · ${d.selected == null ? 'Not answered' : `Your answer: ${L(idxOf(d, d.selected))}`} · Correct: ${L(idxOf(d, d.correct))}${d.timeSec ? ` · ⏱ ${d.timeSec}s` : ''}${d.topic ? ` · ${esc(d.topic)}` : ''}</div><div class="review-options">${d.options.map((o, j) => `<div class="${o.original === d.correct ? 'review-correct' : o.original === d.selected ? 'review-wrong' : ''}">${L(j)}. ${figOpt(d, o.original)}${esc(o.text)} ${o.original === d.correct ? '✓' : o.original === d.selected ? '✕' : ''}</div>`).join('')}</div>${d.explanation ? `<p class="explanation-text">${esc(explanationLines(d.explanation))}</p>` : ''}<div class="review-actions"><button class="textbtn ${isBookmarkedText(d.question) ? 'bm-on' : ''}" data-rbm="${i}">${isBookmarkedText(d.question) ? '⚑ Saved as difficult' : '⚐ Save as difficult'}</button><button class="textbtn" data-rai="${i}">✦ Ask AI</button></div></div></div>`).join('') : '<div class="empty-mini"><b>Nothing here</b></div>'}</div>
 <div class="result-actions"><button class="primary" id="resultHome">Back to dashboard</button>${a.isRevision ? '<button class="secondary" id="resultRevision">↻ Revision list</button>' : `<button class="secondary" id="resultAgain">↻ Retry quiz</button>`}</div>
 </div>`;
   if (a.omr && $('#omrEval')) import('./studio/omr-eval.js').then(m => m.mount($('#omrEval'), a, upscCtx())).catch(e => { $('#omrEval').innerHTML = '<p class="muted">OMR evaluation could not load: ' + esc(e.message) + '</p>'; });
@@ -581,6 +588,56 @@ function normSections(q, n) {
   return list.filter(s => s.end > s.start);
 }
 function shuffleWithinSections(qs, sections) { let start = 0; sections.forEach((sc, i) => { const last = i === sections.length - 1; const count = last ? qs.length - start : Math.max(0, Math.min(Number(sc.count) || 0, qs.length - start)); const part = shuffle(qs.slice(start, start + count)); part.forEach((x, k) => { qs[start + k] = x; }); start += count; }); }
+/* v3.8 — exam-style timer chosen when a quiz starts: total time / per question / stopwatch, warnings, sound, auto-submit or overtime, pause. */
+function beep(n = 2) { try { const A = window.AudioContext || window.webkitAudioContext, c = new A(); for (let i = 0; i < n; i++) { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; o.connect(g); g.connect(c.destination); g.gain.value = 0.12; o.start(c.currentTime + i * 0.28); o.stop(c.currentTime + i * 0.28 + 0.16); } setTimeout(() => c.close?.(), 1200); } catch { /* no audio */ } try { navigator.vibrate?.([180, 90, 180]); } catch { /* */ } }
+function askTimer(q, mode) {
+  return new Promise(resolve => {
+    const n = q.questions.length, pref = db.settings.timerPref || {}, own = q.settings?.timer || 0;
+    let kind = pref.kind && (pref.kind !== 'default' || own) ? pref.kind : (own ? 'default' : 'total');
+    let mins = pref.mins || Math.max(5, Math.round(n * 1.2)), perq = pref.perq || 45;
+    const o = { warn: pref.warn !== false, sound: pref.sound !== false, auto: pref.auto !== false, pause: pref.pause ?? (mode === 'practice') };
+    const { el, close } = modal(`<div class="eyebrow">SET YOUR TIMER</div><h2>How much time do you want?</h2><p>${n} questions. Like a real exam: a live timer stays in the corner of the screen.</p>
+     <div class="seg" id="tmKind">${own ? `<button data-k="default">Quiz default (${own}s each)</button>` : ''}<button data-k="total">Total time</button><button data-k="perq">Per question</button><button data-k="up">Stopwatch</button><button data-k="none">No timer</button></div>
+     <div id="tmBody" style="margin:12px 0"></div>
+     <div id="tmOpts"></div>
+     <div class="dialog-actions"><button class="textbtn" id="tmNo">Cancel</button><button class="primary" id="tmGo">Start ▶</button></div>`, { wide: true });
+    const body = $('#tmBody', el), opts = $('#tmOpts', el);
+    const chips = (list, cur, key, fmtL) => `<div class="tm-chips">${list.map(v => `<button class="${v === cur ? 'on' : ''}" data-${key}="${v}">${fmtL(v)}</button>`).join('')}</div>`;
+    const draw = () => {
+      $$('#tmKind button', el).forEach(b => b.classList.toggle('active', b.dataset.k === kind));
+      const rec = [Math.round(n * 0.6), Math.round(n * 0.8), n, Math.round(n * 1.2), Math.round(n * 1.5)].map(x => Math.max(1, x)); const presets = [...new Set([...rec, 10, 15, 20, 30, 45, 60, 90, 120, 180])].sort((a, b) => a - b);
+      if (kind === 'total') body.innerHTML = `<div class="muted">Total time for the whole paper (suggested for ${n} questions: about ${Math.round(n * 1.2)} min)</div>${chips(presets.filter(x => x <= 360), mins, 'm', v => v >= 60 ? `${Math.floor(v / 60)}h${v % 60 ? ' ' + (v % 60) + 'm' : ''}` : v + ' min')}<label class="muted">Custom minutes <input type="number" id="tmCustom" min="1" max="600" value="${mins}" style="width:90px"/></label>`;
+      else if (kind === 'perq') body.innerHTML = `<div class="muted">Each question gets its own countdown; time up moves to the next question.</div>${chips([20, 30, 45, 60, 75, 90, 120], perq, 'p', v => v + ' s')}<label class="muted">Custom seconds <input type="number" id="tmCustom" min="5" max="900" value="${perq}" style="width:90px"/></label>`;
+      else if (kind === 'up') body.innerHTML = '<div class="muted">A stopwatch counts up so you can see how long you take. No time limit.</div>';
+      else if (kind === 'default') body.innerHTML = `<div class="muted">Uses the timer saved in this quiz: ${own} seconds per question.</div>`;
+      else body.innerHTML = '<div class="muted">No timer — practise at your own pace.</div>';
+      const tot = kind === 'total';
+      opts.innerHTML = kind === 'none' || kind === 'default' ? '' : `<div class="tm-opts">${tot ? `<label><input type="checkbox" id="oWarn" ${o.warn ? 'checked' : ''}/> Warn at 10, 5 and 1 minute left</label>` : ''}<label><input type="checkbox" id="oSound" ${o.sound ? 'checked' : ''}/> Sound &amp; vibration alerts</label>${tot ? `<label><input type="checkbox" id="oAuto" ${o.auto ? 'checked' : ''}/> Submit automatically when time ends <small>(off = keep going in overtime)</small></label>` : ''}${kind !== 'perq' ? `<label><input type="checkbox" id="oPause" ${o.pause ? 'checked' : ''}/> Allow pause</label>` : ''}</div>`;
+      $$('[data-m]', el).forEach(b => b.onclick = () => { mins = +b.dataset.m; draw(); }); $$('[data-p]', el).forEach(b => b.onclick = () => { perq = +b.dataset.p; draw(); });
+      $('#tmCustom', el)?.addEventListener('input', e => { const v = Math.max(1, +e.target.value || 1); if (kind === 'total') mins = v; else perq = v; $$('.tm-chips button', el).forEach(b => b.classList.remove('on')); });
+    };
+    $$('#tmKind button', el).forEach(b => b.onclick = () => { kind = b.dataset.k; draw(); }); draw();
+    $('#tmNo', el).onclick = () => { close(); resolve('cancel'); };
+    $('#tmGo', el).onclick = () => { const g = id => $(id, el)?.checked; const cfg = { kind, mins, perq, warn: kind === 'total' ? g('#oWarn') !== false : false, sound: g('#oSound') !== false, auto: kind === 'total' ? g('#oAuto') !== false : true, pause: !!g('#oPause') }; db.settings.timerPref = { kind, mins, perq, warn: cfg.warn, sound: cfg.sound, auto: cfg.auto, pause: cfg.pause }; save(); close(); resolve(cfg); };
+  });
+}
+function applyTimer(p, c) {
+  if (!c || c === 'cancel' || c.kind === 'default') return; if (p.sections?.length) return;
+  if (c.kind === 'none') { p.perq = 0; return; }
+  if (c.kind === 'perq') { p.perq = c.perq; return; }
+  p.perq = 0;
+  if (c.kind === 'total') p.clock = { kind: 'overall', left: c.mins * 60, total: c.mins * 60, warn: c.warn, sound: c.sound, noAuto: !c.auto, canPause: c.pause, warned: {} };
+  else if (c.kind === 'up') p.clock = { kind: 'up', left: 0, sound: c.sound, canPause: c.pause };
+}
+function clockTick(p) {
+  const c = p.clock; if (c.paused) { if (p._pauseEl && !document.contains(p._pauseEl)) c.paused = false; else return false; }
+  if (c.kind === 'up') c.left++; else c.left--;
+  if (c.warn && c.kind === 'overall') for (const m of [600, 300, 60]) if (c.left === m && c.total > m * 1.4 && !c.warned?.[m]) { (c.warned ||= {})[m] = 1; toast(`⏱ ${m / 60} minute${m > 60 ? 's' : ''} left`, 3500); if (c.sound) beep(m === 60 ? 3 : 2); }
+  return true;
+}
+function pauseClock() {
+  const p = play; if (!p?.clock || p.clock.paused) return; p.clock.paused = true; const t0 = Date.now(); const { el, close } = modal(`<div class="eyebrow">PAUSED</div><h2>⏸ Timer paused</h2><p>The questions are hidden while paused. Press Resume to continue.</p><div class="dialog-actions"><button class="primary" id="resumeClock">▶ Resume</button></div>`); p._pauseEl = el; $('#resumeClock', el).onclick = () => { p.clock.paused = false; p._pauseEl = null; close(); };
+}
 function setupClock(p) {
   const q = p.quiz, secs = normSections(q, p.questions.length);
   p.clock = { kind: 'none', left: 0 };
@@ -597,22 +654,25 @@ function secOf(p, i) { return p.sections?.find(s => i >= s.start && i < s.end) |
 function headBits(p) {
   const cur = p.sections ? (p.secTiming === 'section' ? p.sections[p.secIdx] : secOf(p, p.index)) : null;
   const chip = cur ? `<span class="sec-chip" title="Section">${esc(cur.name)}${p.secTiming === 'section' ? ` · ${p.secIdx + 1}/${p.sections.length}` : ''}</span>` : '';
-  const clk = p.clock && p.clock.kind !== 'none' ? `<span class="clock-pill ${p.clock.left <= 60 ? 'clock-low' : ''}" id="clockDisplay">⏱ ${fmtClock(p.clock.left)}</span>` : '';
+  const clk = p.clock && p.clock.kind !== 'none' ? `<span class="clock-corner"><span class="clock-pill ${p.clock.kind !== 'up' && p.clock.left <= 60 ? 'clock-low' : ''} ${p.clock.over ? 'clock-over' : ''}" id="clockDisplay" title="Tap to hide / show">${p.clock.over ? '⏱ +' : '⏱ '}${fmtClock(p.clock.left)}</span>${p.clock.canPause ? '<button class="clock-pause" id="clockPause" title="Pause">⏸</button>' : ''}</span>` : '';
   return chip + clk;
 }
-function paintClock() { const p = play, el = $('#clockDisplay'); if (!p || !el || !p.clock) return; const l = Math.max(0, p.clock.left); el.textContent = '⏱ ' + fmtClock(l); el.classList.toggle('clock-low', l <= 60); }
+function paintClock() { const p = play, el = $('#clockDisplay'); if (!p || !el || !p.clock) return; const l = Math.max(0, p.clock.left); el.textContent = (p.clock.kind === 'up' ? (p.clock.over ? '⏱ +' : '⏱ ') : '⏱ ') + fmtClock(l); el.classList.toggle('clock-low', p.clock.kind !== 'up' && l <= 60); el.classList.toggle('clock-over', !!p.clock.over); }
 function startClock() {
   const p = play; if (!p || !p.clock || p.clock.kind === 'none' || p.finished) return;
   clearInterval(p.clockIv);
   p.clockIv = setInterval(() => {
     if (play !== p || p.finished) { clearInterval(p.clockIv); return; }
-    p.clock.left--; paintClock(); if (p.clock.left % 5 === 0) savePlay();
-    if (p.clock.left <= 0) { clearInterval(p.clockIv); clockEnd(); }
+    if (!clockTick(p)) return;
+    paintClock(); if (Math.abs(p.clock.left) % 5 === 0) savePlay();
+    if (p.clock.kind !== 'up' && p.clock.left <= 0) { clearInterval(p.clockIv); clockEnd(); }
   }, 1000);
 }
 function clockEnd() {
   const p = play; if (!p) return;
   if (p.clock.kind === 'section' && p.secIdx < p.sections.length - 1) return advanceSection(true);
+  if (p.clock.kind === 'overall' && p.clock.noAuto) { const snd = p.clock.sound, cp = p.clock.canPause; p.clock = { kind: 'up', left: 0, over: true, sound: snd, canPause: cp }; if (snd) beep(3); toast('⏱ Time is up — you can keep going (overtime counts up)', 5000); renderPlayer(); startClock(); return; }
+  if (p.clock.sound) beep(3);
   toast('⏱ Time is up — your paper was submitted automatically', 5000); finishQuiz();
 }
 function advanceSection(auto) {
@@ -1115,6 +1175,34 @@ async function ensureQuizTranslation(q, code, status = () => {}) {
   } catch (e) { const d = q._tpart?.[code]?.length || 0; throw new Error(`${e.message}${d ? ` — ${d}/${n} questions are saved; press Retry to continue from there.` : ''}`); }
 }
 function chooseLanguage(q,callback,current='original'){const opts=Object.entries(QUIZ_LANGS).map(([c,n])=>`<option value="${esc(c)}">${esc(n)} (${c})</option>`).join('');const {el,close}=modal(`<div class="eyebrow">ONLINE · BULK TRANSLATION</div><h2>Switch quiz language</h2><p>Question, every option and explanation are translated together. The original remains unchanged.</p><label>Language<select id="langPick"><option value="original">Original</option>${opts}</select></label><div class="muted" id="langStatus">Requires internet. Public Google translation endpoints may rate-limit.</div><div class="dialog-actions"><button class="primary" id="langApply">Translate / Switch</button></div>`,{wide:true});$('#langPick',el).value=current;$('#langApply',el).onclick=async()=>{const code=$('#langPick',el).value,b=$('#langApply',el);b.disabled=true;b.textContent='Translating…';try{await callback(code,m=>$('#langStatus',el).textContent=m);close();}catch(e){$('#langStatus',el).textContent='Translation failed: '+e.message;b.disabled=false;b.textContent='Retry';}};}
+/* v3.8 — "Translate this question": only the question on screen is translated (question + options + explanation); with auto mode the next questions follow by themselves. */
+const LIVE_MAX = 3;
+function applyLive(p) { const l = p.live; if (!l?.codes?.length) return; if (l.replace && l.codes.length === 1) { p.langs = [l.codes[0], 'original']; p.langMode = 'single'; } else { p.langs = ['original', ...l.codes]; p.langMode = 'multi'; } }
+async function liveEnsure(p) {
+  const l = p.live; if (!l?.codes?.length || play !== p || p.mode === 'omr') return; const idx = p.index, q = p.questions[idx]; if (!q) return;
+  const prefetch = () => { if (!l.on) return; for (let k = 1; k <= 2; k++) { const nq = p.questions[idx + k]; if (nq) l.codes.forEach(c => { if (!translationOf(p.quiz, nq.id, c)) ensureLive(p.quiz, nq, c).catch(() => {}); }); } };
+  if (!l.on && l.once !== idx) return;
+  const need = l.codes.filter(c => !translationOf(p.quiz, q.id, c)); if (!need.length) return prefetch();
+  const chip = document.createElement('span'); chip.className = 'live-chip'; chip.textContent = '🌐 translating…'; $('.question-meta')?.appendChild(chip);
+  try { const res = await Promise.all(need.map(c => ensureLive(p.quiz, q, c))); if (res.some(Boolean)) save(); if (play === p && p.index === idx) { renderPlayer(); return; } } catch (e) { chip.textContent = '🌐 ' + e.message; chip.classList.add('err'); setTimeout(() => chip.remove(), 5000); return; }
+  prefetch();
+}
+function openLiveTranslate() {
+  const p = play; if (!p) return; const st = p.live || db.settings.live || {};
+  let list = (st.codes?.length ? st.codes : ['hi']).slice(0, LIVE_MAX), replace = !!st.replace, auto = p.live ? !!p.live.on : st.on !== false;
+  const opts = sel => Object.entries(QUIZ_LANGS).map(([c, n]) => `<option value="${esc(c)}" ${c === sel ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  const { el, close } = modal(`<div class="eyebrow">TRANSLATE AS YOU GO</div><h2>Translate this question</h2><p>Only the question you are on is translated — question, options and explanation. Turn on “auto” and every question you open next is translated by itself (the following two are prepared quietly in the background).</p>
+   <div id="ltList"></div><button class="secondary" id="ltAdd">＋ Add another language (multilingual)</button>
+   <div class="seg" id="ltShow" style="margin-top:10px"><button data-r="0">Original + translation</button><button data-r="1">Translation only</button></div>
+   <label class="muted" style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="ltAuto" ${auto ? 'checked' : ''}/> Auto-translate every question I open</label>
+   <div class="muted" id="ltStatus">Needs internet. Translated questions are saved in this quiz, so they work offline next time.</div>
+   <div class="dialog-actions"><button class="textbtn" id="ltOff">Turn off</button><button class="secondary" id="ltTest">🩺 Test</button><button class="primary" id="ltGo">Translate</button></div>`, { wide: true });
+  const draw = () => { $('#ltList', el).innerHTML = list.map((c, i) => `<label>${i ? 'Language ' + (i + 1) : 'Language'}<span class="lm-row"><select data-li="${i}">${opts(c)}</select>${i ? `<button class="textbtn danger-text" data-lrm="${i}">✕</button>` : ''}</span></label>`).join(''); $$('[data-li]', el).forEach(s => s.onchange = () => { list[+s.dataset.li] = s.value; }); $$('[data-lrm]', el).forEach(b => b.onclick = () => { list.splice(+b.dataset.lrm, 1); draw(); }); $('#ltAdd', el).hidden = list.length >= LIVE_MAX; const one = list.length === 1; $$('#ltShow button', el).forEach(b => { b.classList.toggle('active', (b.dataset.r === '1') === (replace && one)); b.disabled = b.dataset.r === '1' && !one; }); };
+  $$('#ltShow button', el).forEach(b => b.onclick = () => { replace = b.dataset.r === '1'; draw(); }); $('#ltAdd', el).onclick = () => { const next = ['hi', 'bn', 'ta', 'te', 'mr', 'gu', 'ur'].find(c => !list.includes(c)) || 'hi'; list.push(next); replace = false; draw(); }; draw();
+  $('#ltOff', el).onclick = () => { p.live = null; db.settings.live = { ...(db.settings.live || {}), on: false }; p.langs = ['original']; p.langMode = 'single'; save(); savePlay(); close(); renderPlayer(); toast('Back to the original language'); };
+  $('#ltTest', el).onclick = async () => { const b = $('#ltTest', el); b.disabled = true; $('#ltStatus', el).textContent = 'Testing the translation services…'; try { const { diagnose } = await import('./translate.js'); const r = await diagnose(list[0]); $('#ltStatus', el).textContent = r.filter(x => x.ok).length ? `✓ Working: ${r.filter(x => x.ok).map(x => x.name).join(', ')}` : '✕ No service reachable — check the internet connection'; } catch (e) { $('#ltStatus', el).textContent = e.message; } b.disabled = false; };
+  $('#ltGo', el).onclick = () => { const codes = [...new Set(list.filter(Boolean))]; const on = $('#ltAuto', el).checked; p.live = { on, codes, replace: replace && codes.length === 1, once: on ? null : p.index }; db.settings.live = { on, codes, replace: p.live.replace }; save(); applyLive(p); savePlay(); close(); renderPlayer(); };
+}
 function openPlayerLanguagePicker() {
   if (!play) return; const p = play; const cur = p.langs?.length ? p.langs : ['original'];
   const opts = sel => `<option value="original" ${sel === 'original' ? 'selected' : ''}>Original (as created)</option>${Object.entries(QUIZ_LANGS).map(([c, n]) => `<option value="${esc(c)}" ${c === sel ? 'selected' : ''}>${esc(n)}${p.quiz.translations?.[c] ? ' ✓' : ''}</option>`).join('')}`;
@@ -1208,6 +1296,7 @@ function openSuppliedTool(kind,q){
   const content=q.questions.map((x,i)=>`Q${i+1}. ${x.text}\n😂\n${x.options.map((o,j)=>o+(j===x.correct?' ✅':'')).join('\n')}${x.explanation?'\nEx: '+x.explanation:''}`).join('\n\n')+'\n';
   frame.addEventListener('load',async()=>{
     try{
+      if(kind==='txt-pdf-translator'){frame.contentWindow.postMessage({type:'QX_PREFILL',name:`${slug(q.title)}-${slug(languageLabel(lang))}.txt`,text:content,tl:lang!=='original'?lang:undefined},'*');return;}
       const doc=frame.contentDocument,win=frame.contentWindow,input=doc.getElementById(inputs[kind]);
       if(!input)return;
       const f=new File([content],`${slug(q.title)}-${slug(languageLabel(lang))}.txt`,{type:'text/plain'});

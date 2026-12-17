@@ -1,6 +1,6 @@
 {
   "name": "quizinox-desktop-and-android",
-  "version": "3.7.0",
+  "version": "3.8.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -24,6 +24,7 @@
     "@svg-maps/india": "^2.0.0",
     "@svg-maps/world": "^2.0.0",
     "jspdf": "^3.0.3",
+    "leaflet": "^1.9.4",
     "pdfjs-dist": "^5.4.394",
     "tesseract.js": "^7.0.0"
   },

@@ -1,0 +1,7 @@
+# 3.8.0
+- Translator rebuilt (src/translate.js): native HTTP on Android, Electron main-process HTTP on Windows (IPC `quizinox:http`), 5 providers with automatic fallback (Microsoft Edge, Google gtx, Google extension API, Lingva, MyMemory), health tracking, timeouts, batch + chunking, self-test (🩺 Test connection).
+- Translator tab (Content Studio): the universal TXT/PDF translator (any language → any language) inside the app; translate / PDF reading / TXT+PDF saving go through a postMessage bridge (src/toolbridge.js) so they work on Windows and Android; PDFs are read offline with the bundled pdf.js; PDF output is drawn with device fonts (all scripts).
+- Quiz player: "🈯 This question" — translate only the current question (question+options+explanation); optional auto-translate for every next question (next two prefetched); bilingual / translation-only / multilingual (up to 3 languages). src/liveqt.js.
+- Quiz start: exam-style timer dialog (total time with suggestions, per question, stopwatch, none, quiz default); live timer fixed in the top-right corner (tap to hide); warnings at 10/5/1 min with sound+vibration; auto-submit or overtime; pause.
+- Skipped questions are now yellow in the question palette/legend and review (wrong stays red).
+- Map Practice: new Earth map (Leaflet + satellite/terrain/streets, search, own places with notes + groups, "Open in Google Earth / Google Maps", Find-it and What-is-this quizzes on your places, Indian state capitals and world capitals). The offline outline maps remain as a tab.

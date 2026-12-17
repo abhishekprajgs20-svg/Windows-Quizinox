@@ -68,6 +68,17 @@ ipcMain.handle('quizinox:fetch-text', async (_e, url) => {
   } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
 });
 
+
+// Translation / YouTube-free services: a narrow HTTP bridge (https only, text only, size-capped) so the app is not limited by browser CORS rules.
+ipcMain.handle('quizinox:http', async (_e, o) => {
+  try {
+    if (!o || typeof o.url !== 'string' || !/^https:\/\//i.test(o.url)) return { error: 'Only https addresses are allowed.' };
+    const method = o.method === 'POST' ? 'POST' : 'GET'; const headers = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36', Accept: 'application/json, text/plain, */*', ...(o.headers && typeof o.headers === 'object' ? o.headers : {}) };
+    const res = await net.fetch(o.url, { method, headers, body: method === 'POST' ? String(o.body ?? '') : undefined, cache: 'no-store', redirect: 'follow', signal: AbortSignal.timeout(Math.min(30000, Math.max(3000, +o.timeout || 15000))) });
+    const text = await res.text(); return { status: res.status, text: text.slice(0, 4000000) };
+  } catch (e) { return { error: String((e && e.message) || e) }; }
+});
+
 // Some servers ask for a client certificate; the app has none — continue without one instead of showing a dialog.
 app.on('select-client-certificate', (event, _wc, _url, _list, callback) => { event.preventDefault(); callback(); });
 
