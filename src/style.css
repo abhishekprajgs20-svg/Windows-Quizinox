@@ -580,3 +580,6 @@ body.in-quiz .back-btn{display:none}
 .earth-pin i{display:block;width:18px;height:18px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 8px #000a}.earth-pin i.on{width:24px;height:24px;margin:-3px;border-color:#ffd166;box-shadow:0 0 0 4px #ffd16655}
 .earth-off{position:absolute;inset:auto 10px 10px 10px;z-index:1000;background:#7f1d1dee;border-radius:10px;padding:8px 12px;font-size:13px}.mp-stage .leaflet-container{background:#0b1224;font:inherit}.mp-stage .leaflet-control-zoom a{color:#111}
 a.mini{text-decoration:none;display:inline-block}
+
+/* ===== v3.9: explanation highlighter ===== */
+mark.hl{background:var(--hl,#ffe45e);color:#111!important;border-radius:3px;padding:0 1px}.hl-bar{display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:6px}.hl-toggle.on{color:#ffe45e;font-weight:700}.hl-colors{display:inline-flex;align-items:center;gap:6px}.hl-dot{width:22px;height:22px;border-radius:50%;border:2px solid #ffffff44;cursor:pointer;padding:0;font-size:11px;color:#111;display:inline-flex;align-items:center;justify-content:center}.hl-dot.sel{border-color:#fff;box-shadow:0 0 0 3px #ffffff33}.hl-erase{background:#e5e7eb}.hl-hint{font-size:11px;color:#8f95bd}

@@ -1,0 +1,2 @@
+# 3.9.0
+- Explanation highlighter (src/highlight.js): 🖍 toggle next to "Bookmark difficult"; 5 colours + eraser; select words in an explanation to mark them; saved per question (db.highlights, shared by every quiz containing that question; per language); on/off and colour remembered for all questions and quizzes; tap a highlight with the eraser to remove it; "Clear all"; highlights also show in the results review.
